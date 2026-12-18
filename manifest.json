@@ -1,0 +1,30 @@
+{
+  "name": "KEPOGRAPHE",
+  "short_name": "Kepographe",
+  "description": "O jardim da escrita e das mensagens: organize, estude e prepare suas pregações.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F7F3EB",
+  "theme_color": "#6F4E2E",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "./index.html",
+  "scope": "./",
+  "lang": "pt-BR"
+}
