@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KEPOGRAPHE — o jardim da escrita e das mensagens</title>
+
+    <!-- Google Fonts: Inter e Lora -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lora:ital,wght@0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+
+            <!-- Google Identity Services & Google API (Picker) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://apis.google.com/js/api.js" async defer></script>
+
+    <script>
+        // Aplica o tema salvo antes do primeiro paint para evitar flash visual
+        (function () {
+            try {
+                const savedTheme = localStorage.getItem('estante_theme_v1') || 'parchment';
+                document.documentElement.setAttribute('data-theme', savedTheme);
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'parchment');
+            }
+        })();
+    </script>
+    <!-- PWA -->
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#6F4E2E">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Kepographe">
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-amber-200 selection:text-parchment-900">
+
+    <!-- Container de Notificações Toast -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- =====================================================================
+         TELA DE ABERTURA (SPLASH SCREEN — 1 SEGUNDO + TRANSIÇÃO SUAVE)
+    ====================================================================== -->
+    <div id="splashScreen" class="fixed inset-0 z-[60] bg-parchment-100 flex flex-col items-center justify-center p-6 select-none">
+        <div class="splash-content flex flex-col items-center text-center space-y-5 max-w-xs w-full">
+            <div class="w-20 h-20 rounded-3xl bg-wood-700 text-parchment-50 flex items-center justify-center shadow-lg">
+                <i class="fa-solid fa-book-bible text-3xl"></i>
+            </div>
+            <div class="space-y-1">
+                <h1 class="font-serif text-2xl sm:text-3xl font-bold text-parchment-900 tracking-tight">
+                    KEPOGRAPHE
+                </h1>
+                <p class="text-xs font-medium uppercase tracking-widest text-parchment-800/60">
+                    O jardim da escrita e das mensagens
+                </p>
+            </div>
+            <div class="w-36 h-1 bg-parchment-200 rounded-full overflow-hidden mt-2">
+                <div class="splash-progress-bar h-full w-full bg-wood-700 rounded-full"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         TELA DE LOGIN COM GOOGLE
+    ====================================================================== -->
+    <div id="authScreen" class="fixed inset-0 z-50 bg-parchment-100 hidden items-center justify-center p-4 overflow-y-auto">
+        <div class="max-w-md w-full bg-parchment-50 border border-parchment-200 rounded-3xl shadow-xl overflow-hidden">
+            <div class="h-2.5 w-full bg-gradient-to-r from-wood-800 via-wood-600 to-amber-700"></div>
+
+            <div class="p-8 text-center space-y-6">
+                <div class="w-16 h-16 rounded-2xl bg-wood-700 text-parchment-50 flex items-center justify-center mx-auto shadow-md">
+                    <i class="fa-solid fa-book-bible text-2xl"></i>
+                </div>
+
+                <div class="space-y-2">
+                    <span class="inline-block text-[11px] font-semibold uppercase tracking-widest text-wood-700 bg-wood-600/10 px-3 py-1 rounded-full">
+                        Kepographe • Nuvem
+                    </span>
+                    <h1 class="font-serif text-2xl sm:text-3xl font-bold text-parchment-900">
+                        KEPOGRAPHE
+                    </h1>
+                    <p class="text-sm text-parchment-800/75 leading-relaxed">
+                        Organize suas mensagens, acompanhe onde e quando já pregou e catalogue esboços com apoio de IA — cada pregador com sua estante privada.
+                    </p>
+                </div>
+
+                <!-- Caixa de Mensagem Amigável para Erros de Autenticação -->
+                <div id="authErrorBox" class="hidden text-left bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-950 space-y-2">
+                    <div class="font-bold flex items-center gap-1.5 text-rose-800">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                        <span id="authErrorTitle">Não foi possível concluir o login</span>
+                    </div>
+                    <p id="authErrorMessage" class="leading-relaxed text-rose-900/90"></p>
+                    <div id="authErrorDomainBox" class="hidden pt-1">
+                        <div class="text-[11px] font-semibold text-rose-900 mb-1">Domínio atual para adicionar nos Domínios Autorizados do Firebase:</div>
+                        <div class="flex items-center gap-2">
+                            <code id="authCurrentDomainCode" class="flex-1 bg-white border border-rose-200 px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-rose-900 select-all"></code>
+                            <button type="button" onclick="app.copyCurrentDomain()"
+                                class="px-2.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[11px] font-medium cursor-pointer transition">
+                                Copiar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Botão Principal: Entrar com Google -->
+                <div class="space-y-3 pt-1">
+                    <button type="button" id="googleLoginBtn" onclick="app.signInWithGoogle()"
+                        class="w-full py-3.5 px-5 bg-white hover:bg-parchment-100 text-parchment-900 font-semibold text-sm rounded-2xl border border-parchment-300 shadow-sm hover:shadow transition flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60">
+                        <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+                            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+                        </svg>
+                        <span id="googleLoginBtnText">Entrar com Google</span>
+                    </button>
+
+                    <button type="button" onclick="app.enterLocalMode()"
+                        class="w-full py-2.5 px-4 text-xs font-medium text-parchment-800/75 hover:text-parchment-900 hover:bg-parchment-200/50 rounded-xl transition cursor-pointer">
+                        Continuar apenas neste navegador (Modo Local)
+                    </button>
+                </div>
+
+                <p class="text-[11px] text-parchment-800/55 pt-2 border-t border-parchment-200/80">
+                    Seus sermões ficam no seu Google Drive; aqui ficam o catálogo, temas e histórico de pregações.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         CABEÇALHO PRINCIPAL
+    ====================================================================== -->
+    <header class="bg-parchment-50 border-b border-parchment-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+
+                <!-- Título e Status de Sincronização -->
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-wood-700 text-parchment-50 flex items-center justify-center shadow-inner shrink-0">
+                        <i class="fa-solid fa-book-bible text-lg"></i>
+                    </div>
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h1 class="font-serif text-xl sm:text-2xl font-bold text-parchment-900 tracking-tight">
+                                KEPOGRAPHE
+                            </h1>
+                            <span id="syncStatusBadge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1.5">
+                                <i class="fa-solid fa-cloud text-[10px]"></i>
+                                <span>Conectando...</span>
+                            </span>
+                        </div>
+                        <p class="text-xs text-parchment-800/70">O jardim da escrita e das mensagens • Sincronização automática online/offline</p>
+                    </div>
+                </div>
+
+                <!-- Perfil do Pregador, Tema e Novo Sermão -->
+                <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                    <button type="button" id="themeToggleBtn" onclick="app.cycleTheme()"
+                        title="Alternar tema de cores (Pergaminho / Claro / Escuro)"
+                        class="w-9 h-9 rounded-xl bg-parchment-100/90 hover:bg-parchment-200/80 border border-parchment-200 text-parchment-800 flex items-center justify-center transition cursor-pointer shrink-0">
+                        <i id="themeToggleIcon" class="fa-solid fa-swatchbook text-sm"></i>
+                    </button>
+
+                    <div id="userProfileBar" class="flex items-center gap-2 bg-parchment-100/90 border border-parchment-200 rounded-xl px-2.5 py-1.5">
+                        <!-- Renderizado via JS -->
+                    </div>
+
+                    <button type="button" onclick="app.openNewSermonChoiceModal()"
+                        class="bg-wood-700 hover:bg-wood-800 text-parchment-50 font-medium text-sm px-4 py-2.5 rounded-xl shadow-sm hover:shadow transition flex items-center gap-2 cursor-pointer">
+                        <i class="fa-solid fa-plus"></i>
+                        <span>Novo Sermão</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- =====================================================================
+         CONTEÚDO PRINCIPAL
+    ====================================================================== -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- Alerta de Regra de Segurança do Firestore -->
+        <div id="firestoreRulesBanner" class="hidden bg-rose-50 border border-rose-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start gap-3">
+                    <div class="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                        <i class="fa-solid fa-shield-halved"></i>
+                    </div>
+                    <div class="space-y-1">
+                        <h3 class="text-sm font-bold text-rose-950">Permissão pendente no Cloud Firestore</h3>
+                        <p class="text-xs text-rose-900/85 leading-relaxed">
+                            Atualize as regras em <strong>Firebase Console &gt; Firestore Database &gt; Regras</strong> para liberar <code class="bg-rose-100 px-1.5 py-0.5 rounded font-mono">users/{userId}/sermons</code>, <code class="bg-rose-100 px-1.5 py-0.5 rounded font-mono">users/{userId}/config</code> e <code class="bg-rose-100 px-1.5 py-0.5 rounded font-mono">users/{userId}/calendar</code>:
+                        </p>
+                    </div>
+                </div>
+                <button type="button" onclick="document.getElementById('firestoreRulesBanner').classList.add('hidden')" class="text-rose-800/60 hover:text-rose-950 p-1 cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <pre class="bg-parchment-900 text-amber-100 text-[11px] font-mono p-3.5 rounded-xl overflow-x-auto leading-relaxed">rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/sermons/{sermonId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+    match /users/{userId}/config/{docId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+    match /users/{userId}/calendar/{eventId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}</pre>
+        </div>
+
+        <!-- Banner de Migração Automática: localStorage -> Cloud Firestore -->
+        <div id="migrationBanner" class="hidden bg-amber-50 border border-amber-300/90 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div class="flex items-start sm:items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                </div>
+                <div>
+                    <h3 id="migrationBannerTitle" class="text-xs sm:text-sm font-bold text-amber-950">
+                        Encontramos sermões salvos localmente neste navegador!
+                    </h3>
+                    <p class="text-xs text-amber-900/80">
+                        Envie esses sermões para sua estante no Cloud Firestore com um clique.
+                    </p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 self-end sm:self-center shrink-0">
+                <button type="button" onclick="app.dismissMigrationBanner()"
+                    class="px-3 py-1.5 rounded-xl text-xs font-medium text-amber-900 hover:bg-amber-200/60 transition cursor-pointer">
+                    Depois
+                </button>
+                <button type="button" id="migrateNowBtn" onclick="app.migrateLocalToCloud()"
+                    class="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-2xs transition flex items-center gap-1.5 cursor-pointer">
+                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                    <span>Migrar para Nuvem</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Métricas Rápidas -->
+        <section id="statsBar" class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+            <!-- Renderizado via JS -->
+        </section>
+
+        <!-- Barra de Busca, Filtros e Alternância de Visualização -->
+        <section class="bg-parchment-50 p-4 rounded-2xl border border-parchment-200 shadow-sm space-y-4">
+            <div class="flex flex-col lg:flex-row gap-3">
+                <div class="relative flex-1">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-parchment-800/40 text-sm"></i>
+                    <input type="text" id="searchInput" oninput="app.handleFilterChange()"
+                        placeholder="Buscar por título, passagem bíblica, série, tema ou igreja/local onde pregou..."
+                        class="w-full pl-10 pr-9 py-2.5 bg-parchment-100/70 border border-parchment-300 rounded-xl text-sm text-parchment-900 placeholder-parchment-800/50 focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600 transition">
+                    <button type="button" id="clearSearchBtn" onclick="app.clearSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-parchment-800/50 hover:text-parchment-900 cursor-pointer">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-2 sm:w-auto">
+                    <select id="themeFilter" onchange="app.handleFilterChange()"
+                        class="w-full sm:w-48 px-3 py-2.5 bg-parchment-100/70 border border-parchment-300 rounded-xl text-sm text-parchment-900 focus:outline-none focus:ring-2 focus:ring-wood-600/40 cursor-pointer">
+                        <option value="ALL">Todos os Temas</option>
+                    </select>
+
+                    <div class="flex bg-parchment-200/70 p-1 rounded-xl border border-parchment-300 shrink-0">
+                        <button type="button" id="viewShelfBtn" onclick="app.setViewMode('shelf')" title="Visualização em Estante"
+                            class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 bg-parchment-50 text-wood-800 shadow-sm cursor-pointer">
+                            <i class="fa-solid fa-table-cells-large"></i>
+                            <span class="hidden sm:inline">Estante</span>
+                        </button>
+                        <button type="button" id="viewListBtn" onclick="app.setViewMode('list')" title="Visualização em Lista"
+                            class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 text-parchment-800/70 hover:text-parchment-900 cursor-pointer">
+                            <i class="fa-solid fa-list"></i>
+                            <span class="hidden sm:inline">Lista</span>
+                        </button>
+                        <button type="button" id="viewCalendarBtn" onclick="app.setViewMode('calendar')" title="Agenda e Histórico em Calendário"
+                            class="px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 text-parchment-800/70 hover:text-parchment-900 cursor-pointer">
+                            <i class="fa-solid fa-calendar-days"></i>
+                            <span class="hidden sm:inline">Agenda</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Filtro Rápido por Status -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-parchment-200/70">
+                <div class="flex flex-wrap items-center gap-1.5" id="statusFilterPills">
+                    <button type="button" data-status="ALL" onclick="app.setStatusFilter('ALL')"
+                        class="status-pill active px-3 py-1 rounded-full text-xs font-medium transition bg-wood-700 text-parchment-50 cursor-pointer">
+                        Todos
+                    </button>
+                    <button type="button" data-status="Rascunho" onclick="app.setStatusFilter('Rascunho')"
+                        class="status-pill px-3 py-1 rounded-full text-xs font-medium transition bg-parchment-100 text-parchment-800 hover:bg-parchment-200 cursor-pointer">
+                        <i class="fa-solid fa-pen-ruler mr-1 text-amber-600"></i> Rascunho
+                    </button>
+                    <button type="button" data-status="Pronto" onclick="app.setStatusFilter('Pronto')"
+                        class="status-pill px-3 py-1 rounded-full text-xs font-medium transition bg-parchment-100 text-parchment-800 hover:bg-parchment-200 cursor-pointer">
+                        <i class="fa-solid fa-check-circle mr-1 text-emerald-600"></i> Pronto para pregar
+                    </button>
+                    <button type="button" data-status="Pregado" onclick="app.setStatusFilter('Pregado')"
+                        class="status-pill px-3 py-1 rounded-full text-xs font-medium transition bg-parchment-100 text-parchment-800 hover:bg-parchment-200 cursor-pointer">
+                        <i class="fa-solid fa-microphone-lines mr-1 text-indigo-600"></i> Já Pregado
+                    </button>
+                </div>
+
+                <span id="resultsCount" class="text-xs text-parchment-800/70 font-medium">
+                    Carregando estante...
+                </span>
+            </div>
+        </section>
+
+        <!-- Área Principal de Exibição -->
+        <section id="sermonsContainer" class="min-h-[320px]">
+            <!-- Renderizado via JS -->
+        </section>
+    </main>
+
+    <!-- Rodapé -->
+    <footer class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 text-center text-xs text-parchment-800/60 border-t border-parchment-200/80 mt-8">
+        Kepographe • Documentos no seu Google Drive; catálogo, temas e histórico sincronizados automaticamente.
+    </footer>
+
+    <!-- =====================================================================
+         MODAL 0: ESCOLHER COMO INICIAR NOVO SERMÃO
+    ====================================================================== -->
+    <div id="newSermonChoiceModal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-parchment-900/50 backdrop-blur-xs">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+            <div class="px-6 py-4 bg-parchment-100 border-b border-parchment-200 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <i class="fa-solid fa-book-medical text-wood-700"></i>
+                    <h2 class="font-serif text-lg font-bold text-parchment-900">Novo Sermão</h2>
+                </div>
+                <button type="button" onclick="app.closeNewSermonChoiceModal()" class="w-8 h-8 rounded-lg hover:bg-parchment-200 text-parchment-800 flex items-center justify-center transition cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-4">
+                <p class="text-xs text-parchment-800/80 leading-relaxed">
+                    Escolha como deseja iniciar esta mensagem. Ao usar o Google Drive, o acesso é pedido apenas neste momento e fica salvo somente na memória da sessão.
+                </p>
+
+                <!-- Opção 1: Escrever novo sermão (cria Google Docs na pasta do pregador) -->
+                <div class="bg-white border border-parchment-200 rounded-xl p-4 space-y-3">
+                    <div class="flex items-start gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-wood-700 text-white flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-file-circle-plus"></i>
+                        </div>
+                        <div class="flex-1">
+                            <h3 class="text-sm font-bold text-parchment-900">Escrever novo sermão</h3>
+                            <p class="text-xs text-parchment-800/75 mt-0.5">
+                                Cria um Google Docs na sua pasta de sermões no Drive, já cria o card vinculado na estante e abre o documento para escrever.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                        <input type="text" id="quickNewDocTitleInput" placeholder="Título inicial do sermão (opcional)"
+                            class="flex-1 px-3 py-2 bg-parchment-50 border border-parchment-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                        <button type="button" id="createDocAndCardBtn" onclick="app.createNewSermonDocAndCard()"
+                            class="px-4 py-2 rounded-xl text-xs font-semibold bg-wood-700 hover:bg-wood-800 text-white transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60">
+                            <i class="fa-brands fa-google-drive"></i>
+                            <span>Criar e Abrir Doc</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Opção: Enviar arquivo do computador (.docx / .pdf) -->
+                <button type="button" onclick="app.startUploadFromChoice()"
+                    class="w-full text-left bg-white hover:bg-indigo-50/50 border border-parchment-200 hover:border-indigo-300 rounded-xl p-4 transition flex items-start gap-3 cursor-pointer">
+                    <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-800 flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-file-arrow-up"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-bold text-parchment-900">Enviar arquivo do computador</h3>
+                        <p class="text-xs text-parchment-800/75 mt-0.5 leading-relaxed">
+                            Escolha um .docx, .pdf, .txt, .md ou .rtf. A plataforma lê o conteúdo, preenche a ficha com a IA e guarda o original no Google Drive ao salvar.
+                        </p>
+                    </div>
+                </button>
+
+                <!-- Opções 2 e 3 lado a lado: Vincular do Drive ou Manual -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button type="button" onclick="app.startLinkExistingFromChoice()"
+                        class="w-full text-left bg-white hover:bg-amber-50/50 border border-parchment-200 hover:border-amber-300 rounded-xl p-4 transition flex flex-col gap-2.5 cursor-pointer">
+                        <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-link"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-bold text-parchment-900">Vincular do Drive</h3>
+                            <p class="text-xs text-parchment-800/75 mt-0.5 leading-relaxed">
+                                Seleciona um arquivo do Drive, copia o texto para a IA e preenche os campos.
+                            </p>
+                        </div>
+                    </button>
+
+                    <button type="button" onclick="app.startManualSermonFromChoice()"
+                        class="w-full text-left bg-white hover:bg-parchment-100/80 border border-parchment-200 hover:border-wood-600/40 rounded-xl p-4 transition flex flex-col gap-2.5 cursor-pointer">
+                        <div class="w-10 h-10 rounded-xl bg-parchment-200 text-wood-800 flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-pen-to-square"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-bold text-parchment-900">Cadastrar manualmente</h3>
+                            <p class="text-xs text-parchment-800/75 mt-0.5 leading-relaxed">
+                                Abre a ficha em branco para preencher os dados sem vincular ao Google Drive.
+                            </p>
+                        </div>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         MODAL 1: ADICIONAR / EDITAR SERMÃO + BIBLIOTECÁRIO DIGITAL (IA)
+    ====================================================================== -->
+    <div id="formModal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-parchment-900/50 backdrop-blur-xs overflow-y-auto">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden my-8">
+            <div class="px-6 py-4 bg-parchment-100 border-b border-parchment-200 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <i class="fa-solid fa-feather-pointed text-wood-700"></i>
+                    <h2 id="formModalTitle" class="font-serif text-lg font-bold text-parchment-900">Catalogar Novo Sermão</h2>
+                </div>
+                <button type="button" onclick="app.closeFormModal()" class="w-8 h-8 rounded-lg hover:bg-parchment-200 text-parchment-800 flex items-center justify-center transition cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <form id="sermonForm" onsubmit="app.handleFormSubmit(event)" class="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+                <input type="hidden" id="sermonId">
+                <input type="hidden" id="driveFileIdInput">
+                <input type="hidden" id="driveFolderIdInput">
+
+                <!-- Bibliotecário Digital (IA Gemini + Analisador Local) -->
+                <div class="bg-amber-50/90 border border-amber-200/90 rounded-xl p-4 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="w-6 h-6 rounded-lg bg-amber-600 text-white flex items-center justify-center text-xs">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            </span>
+                            <div>
+                                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-950">
+                                    Bibliotecário Digital (Catalogação com IA)
+                                </h3>
+                                <p class="text-[11px] text-amber-900/75">
+                                    Ao vincular do Drive, o texto é copiado aqui e analisado automaticamente para preencher os campos.
+                                </p>
+                            </div>
+                        </div>
+
+                        <button type="button" onclick="app.toggleApiKeyPanel()" id="apiKeySettingsBtn"
+                            class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/85 hover:bg-white text-amber-900 border border-amber-200 transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fa-solid fa-gear text-amber-700"></i>
+                            <span id="apiKeyStatusLabel">Configurar Chave API</span>
+                        </button>
+                    </div>
+
+                    <!-- Painel de Configuração da Chave API Gemini -->
+                    <div id="apiKeyConfigPanel" class="hidden bg-white p-3 rounded-lg border border-amber-200 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <label class="text-[11px] font-semibold text-parchment-900">
+                                Chave API do Google Gemini (modelo gemini-2.5-flash)
+                            </label>
+                            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer"
+                                class="text-[11px] text-wood-700 hover:underline font-medium">
+                                Obter chave no Google AI Studio <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                            </a>
+                        </div>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input type="password" id="geminiApiKeyInput" placeholder="Cole sua chave AIzaSy... (salva apenas neste navegador)"
+                                class="flex-1 px-3 py-1.5 bg-parchment-50 border border-parchment-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/40">
+                            <div class="flex gap-1.5">
+                                <button type="button" onclick="app.saveGeminiApiKey()"
+                                    class="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-700 hover:bg-amber-800 text-white transition cursor-pointer">
+                                    Salvar Chave
+                                </button>
+                                <button type="button" onclick="app.clearGeminiApiKey()"
+                                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-parchment-100 hover:bg-parchment-200 text-parchment-800 transition cursor-pointer">
+                                    Limpar
+                                </button>
+                            </div>
+                        </div>
+                        <p class="text-[10px] text-parchment-800/65">
+                            Sem chave configurada, o analisador heurístico local extrai referência bíblica, temas, série e resumo automaticamente.
+                        </p>
+                    </div>
+
+                    <textarea id="aiRawSermonInput" rows="4"
+                        placeholder="O conteúdo do documento do Drive será colado aqui automaticamente ao vincular, ou você pode colar/importar manualmente..."
+                        class="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-xs text-parchment-900 placeholder-parchment-800/45 focus:outline-none focus:ring-2 focus:ring-amber-500/40"></textarea>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-200 cursor-pointer transition">
+                                <i class="fa-solid fa-file-lines text-amber-700"></i>
+                                <span>Importar .txt / .md</span>
+                                <input type="file" id="aiFileUploadInput" accept=".txt,.md,text/plain,text/markdown" class="hidden"
+                                    onchange="app.handleAiFileUpload(event)">
+                            </label>
+
+                            <button type="button" id="fetchDriveTextBtn" onclick="app.fetchTextFromDriveLink(true)"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-200 cursor-pointer transition">
+                                <i class="fa-brands fa-google-drive text-amber-700"></i>
+                                <span>Ler e Analisar do Drive</span>
+                            </button>
+                        </div>
+
+                        <button type="button" id="analyzeWithAiBtn" onclick="app.analyzeSermonWithAI()"
+                            class="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-2xs transition flex items-center gap-2 cursor-pointer disabled:opacity-60">
+                            <i id="analyzeBtnIcon" class="fa-solid fa-sparkles"></i>
+                            <span id="analyzeBtnText">Analisar e Preencher Campos</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                            Título do Sermão *
+                        </label>
+                        <input type="text" id="titleInput" required placeholder="Ex: A Graça que Transforma o Cotidiano"
+                            class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                            Texto Bíblico Base *
+                        </label>
+                        <input type="text" id="scriptureInput" required placeholder="Ex: Romanos 8:1-11"
+                            class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                            Série de Mensagens <span class="font-normal text-parchment-800/50">(Opcional)</span>
+                        </label>
+                        <input type="text" id="seriesInput" placeholder="Ex: Cartas da Prisão"
+                            class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                            Status de Preparo
+                        </label>
+                        <select id="statusInput"
+                            class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600 cursor-pointer">
+                            <option value="Rascunho">Rascunho (Em estudo)</option>
+                            <option value="Pronto">Pronto para pregar</option>
+                            <option value="Pregado">Pregado</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                        Temas / Tags <span class="font-normal text-parchment-800/60">(O primeiro tema define a cor da lombada)</span>
+                    </label>
+                    <input type="text" id="tagsInput" placeholder="Ex: Graça, Santificação, Vida Cristã"
+                        class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600">
+
+                    <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                        <span class="text-[11px] text-parchment-800/60 mr-1">Sugestões:</span>
+                        <button type="button" onclick="app.addSuggestedTag('Graça')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Graça</button>
+                        <button type="button" onclick="app.addSuggestedTag('Família')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Família</button>
+                        <button type="button" onclick="app.addSuggestedTag('Fé')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Fé</button>
+                        <button type="button" onclick="app.addSuggestedTag('Oração')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Oração</button>
+                        <button type="button" onclick="app.addSuggestedTag('Missões')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Missões</button>
+                        <button type="button" onclick="app.addSuggestedTag('Liderança')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Liderança</button>
+                        <button type="button" onclick="app.addSuggestedTag('Esperança')" class="text-[11px] px-2 py-0.5 rounded-md bg-parchment-200/70 hover:bg-parchment-300 text-parchment-800 transition cursor-pointer">+ Esperança</button>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800">
+                            Documento no Google Drive
+                        </label>
+                        <div class="flex flex-wrap items-center justify-end gap-1.5">
+                            <button type="button" id="uploadFromComputerBtn" onclick="app.pickSermonFileFromComputer()"
+                                class="text-xs font-semibold text-indigo-800 hover:text-indigo-950 bg-indigo-100/80 hover:bg-indigo-200/70 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1.5 cursor-pointer">
+                                <i class="fa-solid fa-file-arrow-up"></i>
+                                <span>Enviar do computador</span>
+                            </button>
+                            <button type="button" id="pickDriveFileBtn" onclick="app.openDrivePicker()"
+                                class="text-xs font-semibold text-wood-700 hover:text-wood-900 bg-amber-100/80 hover:bg-amber-200/70 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1.5 cursor-pointer">
+                                <i class="fa-brands fa-google-drive"></i>
+                                <span>Vincular do Drive</span>
+                            </button>
+                        </div>
+                        <!-- Sem filtro nativo: alguns navegadores/sistemas não identificam .pages corretamente.
+                             A validação de extensão é feita em handleSermonFileSelected. -->
+                        <input type="file" id="sermonFileInput" accept="*/*" class="hidden"
+                            onchange="app.handleSermonFileSelected(event)">
+                    </div>
+                    <div class="relative">
+                        <i class="fa-brands fa-google-drive absolute left-3.5 top-1/2 -translate-y-1/2 text-parchment-800/50"></i>
+                        <input type="url" id="driveUrlInput" oninput="app.handleDriveUrlManualInput()" placeholder="https://docs.google.com/document/d/..."
+                            class="w-full pl-10 pr-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600">
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
+                        <p class="text-[11px] text-parchment-800/65">Depois de colar o link, peça à IA para abrir e ler o documento.</p>
+                        <button type="button" id="readLinkedDriveDocBtn" onclick="app.fetchTextFromDriveLink(true)"
+                            class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-sm transition cursor-pointer disabled:opacity-60">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            <span>Ler documento e analisar com IA</span>
+                        </button>
+                    </div>
+                    <div id="pendingUploadChip" class="hidden mt-2 flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 text-xs text-indigo-950"></div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                        Resumo Executivo / Ideia Central <span class="font-normal text-parchment-800/50">(Opcional)</span>
+                    </label>
+                    <textarea id="summaryInput" rows="3" placeholder="Síntese da mensagem ou tópicos principais para consulta rápida..."
+                        class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 focus:border-wood-600"></textarea>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 pt-4 border-t border-parchment-200">
+                    <button type="button" onclick="app.closeFormModal()"
+                        class="px-4 py-2.5 rounded-xl text-sm font-medium text-parchment-800 hover:bg-parchment-200/70 transition cursor-pointer">
+                        Cancelar
+                    </button>
+                    <button type="submit" id="saveSermonSubmitBtn"
+                        class="px-5 py-2.5 rounded-xl text-sm font-medium bg-wood-700 hover:bg-wood-800 text-parchment-50 shadow-sm transition flex items-center gap-2 cursor-pointer disabled:opacity-60">
+                        <i class="fa-solid fa-floppy-disk"></i>
+                        <span>Salvar na Estante</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         MODAL 2: DETALHES DO SERMÃO E HISTÓRICO DE PREGAÇÕES
+    ====================================================================== -->
+    <div id="detailModal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-parchment-900/50 backdrop-blur-xs overflow-y-auto">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden my-8">
+            <div id="detailTopBanner" class="h-3 w-full bg-wood-700"></div>
+
+            <div class="px-6 py-4 bg-parchment-100/80 border-b border-parchment-200 flex items-start justify-between gap-4">
+                <div>
+                    <div class="flex flex-wrap items-center gap-2 mb-1">
+                        <span id="detailScripture" class="font-serif font-semibold text-sm text-wood-700 bg-wood-600/10 px-2.5 py-0.5 rounded-md"></span>
+                        <span id="detailSeries" class="text-xs text-parchment-800/70 italic"></span>
+                        <span id="detailStatusBadge"></span>
+                    </div>
+                    <h2 id="detailTitle" class="font-serif text-xl sm:text-2xl font-bold text-parchment-900 leading-snug"></h2>
+                </div>
+
+                <button type="button" onclick="app.closeDetailModal()" class="w-8 h-8 rounded-lg hover:bg-parchment-200 text-parchment-800 flex items-center justify-center shrink-0 transition cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="p-6 max-h-[78vh] overflow-y-auto space-y-6">
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-parchment-200">
+                    <div id="detailDriveContainer"></div>
+
+                    <div class="flex items-center gap-2">
+                        <button type="button" id="detailEditBtn" class="px-3 py-2 rounded-lg text-xs font-medium bg-parchment-100 hover:bg-parchment-200 text-parchment-900 transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fa-solid fa-pen"></i> Editar Ficha
+                        </button>
+                        <button type="button" id="detailDeleteBtn" class="px-3 py-2 rounded-lg text-xs font-medium bg-rose-50 hover:bg-rose-100 text-rose-700 transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fa-solid fa-trash-can"></i> Excluir
+                        </button>
+                    </div>
+                </div>
+
+
+
+                <div class="space-y-3">
+                    <div>
+                        <h3 class="text-xs font-semibold uppercase tracking-wider text-parchment-800/70 mb-1.5">Resumo Executivo & Ideia Central</h3>
+                        <p id="detailSummary" class="text-sm text-parchment-900 bg-white p-4 rounded-xl border border-parchment-200 leading-relaxed whitespace-pre-line"></p>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5" id="detailTags"></div>
+                </div>
+
+                <!-- Histórico de Pregações -->
+                <div class="pt-4 border-t border-parchment-200 space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <h3 class="font-serif text-lg font-bold text-parchment-900 flex items-center gap-2">
+                                <i class="fa-solid fa-clock-rotate-left text-wood-700"></i>
+                                Histórico de Pregações
+                            </h3>
+                            <p id="detailLastPreachedInfo" class="text-xs text-parchment-800/70"></p>
+                        </div>
+
+                        <button type="button" onclick="app.togglePreachingForm()" id="togglePreachFormBtn"
+                            class="px-3.5 py-2 rounded-xl text-xs font-medium bg-wood-700 hover:bg-wood-800 text-parchment-50 transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer">
+                            <i class="fa-solid fa-calendar-plus"></i>
+                            <span>Registrar Pregação</span>
+                        </button>
+                    </div>
+
+                    <form id="preachingLogForm" onsubmit="app.handleAddPreachingLog(event)"
+                        class="hidden bg-parchment-100 border border-parchment-300 rounded-xl p-4 space-y-3">
+                        <div class="text-xs font-semibold text-wood-800 uppercase tracking-wider">Novo Registro de Púlpito</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-medium text-parchment-800 mb-1">Data *</label>
+                                <input type="date" id="logDateInput" required
+                                    class="w-full px-3 py-2 bg-white border border-parchment-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-parchment-800 mb-1">Igreja / Local / Evento *</label>
+                                <input type="text" id="logLocationInput" required placeholder="Ex: Igreja Batista Central - Culto Noite"
+                                    class="w-full px-3 py-2 bg-white border border-parchment-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-parchment-800 mb-1">Observações <span class="font-normal text-parchment-800/50">(Opcional)</span></label>
+                            <input type="text" id="logNotesInput" placeholder="Ex: Duração 40 min; ajustei a aplicação para casais"
+                                class="w-full px-3 py-2 bg-white border border-parchment-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                        </div>
+                        <div class="flex justify-end gap-2 pt-1">
+                            <button type="button" onclick="app.togglePreachingForm(false)" class="px-3 py-1.5 text-xs font-medium text-parchment-800 hover:bg-parchment-200 rounded-lg cursor-pointer">
+                                Cancelar
+                            </button>
+                            <button type="submit" class="px-4 py-1.5 text-xs font-medium bg-wood-700 hover:bg-wood-800 text-white rounded-lg cursor-pointer">
+                                Salvar Registro
+                            </button>
+                        </div>
+                    </form>
+
+                    <div id="preachingHistoryList" class="space-y-2.5"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+                <div id="deleteConfirmBox" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle" class="fixed inset-0 z-[90] hidden items-center justify-center p-4 bg-parchment-900/70 backdrop-blur-sm overflow-y-auto">
+                    <div class="bg-parchment-50 border border-rose-200 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                        <div class="px-6 py-4 bg-rose-50 border-b border-rose-200 flex items-start gap-3">
+                            <div class="w-10 h-10 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center shrink-0"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                            <div class="min-w-0">
+                    <div class="text-sm text-rose-950">
+                        <strong id="deleteConfirmTitle">Como deseja excluir este sermão?</strong>
+                        <p id="deleteConfirmDescription" class="text-xs text-rose-800 mt-1">Escolha o que fazer com os documentos vinculados no Google Drive.</p>
+                            </div>
+                        </div>
+                        <div class="p-6 flex flex-col gap-3">
+                    <ul id="deleteLinkedFiles" class="text-xs text-rose-900 list-disc pl-5 space-y-1"></ul>
+                    <p id="deleteConfirmNote" class="text-[11px] text-rose-800">Mover os arquivos para a lixeira é reversível pelo Google Drive. A exclusão depende das permissões da sua conta.</p>
+                    <p id="deleteOperationStatus" class="hidden text-xs rounded-lg bg-white/80 border border-rose-200 p-3 whitespace-pre-line" role="status" aria-live="polite"></p>
+                    <div id="deleteInitialActions" class="flex flex-wrap items-center justify-end gap-2">
+                        <button type="button" onclick="app.toggleDeleteConfirm(false)" class="px-3 py-2 rounded-lg text-xs font-medium bg-white border border-rose-200 text-rose-800 hover:bg-rose-100 cursor-pointer">Cancelar</button>
+                        <button type="button" id="confirmDeleteKeepFilesBtn" class="px-3 py-2 rounded-lg text-xs font-medium bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 cursor-pointer">Excluir só da estante</button>
+                        <button type="button" id="confirmDeleteDriveFilesBtn" class="px-3 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer">Excluir também do Drive</button>
+                    </div>
+                    <div id="deleteFailureActions" class="hidden flex-wrap items-center justify-end gap-2">
+                        <button type="button" id="keepSermonAfterDeleteFailureBtn" class="px-3 py-2 rounded-lg text-xs font-medium bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 cursor-pointer">Manter sermão na estante</button>
+                        <button type="button" id="deleteSermonDespiteDriveFailureBtn" class="px-3 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer">Excluir ficha mesmo assim</button>
+                    </div>
+                                    </div>
+</div>
+
+    <!-- =====================================================================
+         MODAL: OPÇÕES DE ARMAZENAMENTO DO DOCUMENTO
+    ====================================================================== -->
+    <div id="documentModeModal" role="dialog" aria-modal="true" aria-labelledby="documentModeTitle" class="fixed inset-0 z-[70] hidden items-center justify-center p-4 bg-parchment-900/60 backdrop-blur-sm overflow-y-auto">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden my-8">
+            <div class="px-6 py-4 bg-parchment-100 border-b border-parchment-200">
+                <h2 id="documentModeTitle" class="font-serif text-lg font-bold text-parchment-900">Como deseja guardar este documento?</h2>
+                <p id="documentModeFileName" class="text-xs text-parchment-800/70 mt-1 break-all"></p>
+            </div>
+            <div class="p-6 space-y-3">
+                <div class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 leading-relaxed">
+                    O arquivo original será preservado no Google Drive em qualquer opção. A cópia editável, quando criada, será um DOCX separado e não modificará o original.
+                </div>
+                <div id="pagesCompatibilityWarning" class="hidden rounded-xl border-2 border-amber-500 bg-amber-100 p-4 text-xs text-amber-950 leading-relaxed shadow-sm" role="note" aria-label="Aviso de compatibilidade do Pages">
+                    <div class="flex items-start gap-2.5">
+                        <i class="fa-solid fa-triangle-exclamation text-amber-700 text-base mt-0.5"></i>
+                        <div>
+                            <strong class="block text-sm mb-1">Atenção: compatibilidade limitada com Apple Pages</strong>
+                            Para continuar, a Estante converterá o conteúdo do arquivo Pages para uma versão de leitura. A apresentação pode ter diferenças em relação ao documento original: fontes, margens, paginação, cabeçalhos, rodapés, imagens, gráficos, comentários e outros elementos de formatação podem não ser reproduzidos integralmente. O texto e a estrutura reconhecidos serão priorizados. O arquivo .pages original permanecerá preservado no Google Drive. Se optar pela cópia editável, ela será um DOCX derivado e independente.
+                        </div>
+                    </div>
+                </div>
+                <button type="button" onclick="app.choosePendingDocumentMode('read-only')" class="w-full text-left rounded-xl border border-parchment-300 bg-white hover:bg-parchment-100 p-4 transition cursor-pointer">
+                    <span class="block text-sm font-semibold text-parchment-900"><i class="fa-solid fa-book-open mr-2 text-wood-700"></i>Somente leitura</span>
+                    <span class="block text-xs text-parchment-800/70 mt-1">Guarda o original. Para formatos sem visualização adequada no Drive, a Estante abrirá um leitor interno. Não cria DOCX.</span>
+                </button>
+                <button type="button" id="documentModeEditableBtn" onclick="app.choosePendingDocumentMode('editable')" class="w-full text-left rounded-xl border border-indigo-300 bg-indigo-50/60 hover:bg-indigo-100 p-4 transition cursor-pointer">
+                    <span class="block text-sm font-semibold text-indigo-950"><i class="fa-solid fa-file-word mr-2 text-indigo-700"></i>Leitura e edição</span>
+                    <span class="block text-xs text-indigo-900/75 mt-1">Guarda o original e também gera uma cópia editável em DOCX. A conversão pode alterar formatação; edições no DOCX não atualizam o original.</span>
+                </button>
+                <div class="flex justify-end pt-1">
+                    <button type="button" onclick="app.cancelPendingDocumentChoice()" class="px-4 py-2 rounded-lg text-xs font-semibold text-parchment-800 hover:bg-parchment-200 cursor-pointer">Manter original / cancelar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         LEITOR INTERNO DE DOCUMENTOS
+    ====================================================================== -->
+    <!-- Mantém o seletor amplo pelo mesmo motivo do upload inicial; a aplicação valida a extensão. -->
+    <input type="file" id="documentUpdateInput" accept="*/*" class="hidden" onchange="app.handleOriginalUpdateSelected(event)">
+
+    <div id="documentUpdateChoiceModal" class="fixed inset-0 z-[85] hidden items-center justify-center p-4 bg-parchment-900/60 backdrop-blur-sm">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4">
+            <h2 class="font-serif text-lg font-bold text-parchment-900">O original foi atualizado</h2>
+            <p id="documentUpdateChoiceMessage" class="text-xs text-parchment-800/75 leading-relaxed"></p>
+            <button type="button" id="regenerateEditableBtn" onclick="app.finishOriginalUpdate('regenerate')" class="w-full text-left rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 p-4 cursor-pointer">
+                <strong class="block text-sm text-indigo-950"><i class="fa-solid fa-arrows-rotate mr-2"></i>Gerar novamente a cópia DOCX</strong>
+                <span class="block text-xs text-indigo-900/75 mt-1">Substitui o conteúdo da cópia editável existente. As alterações feitas nela serão perdidas.</span>
+            </button>
+            <button type="button" onclick="app.finishOriginalUpdate('keep')" class="w-full text-left rounded-xl border border-parchment-300 bg-white hover:bg-parchment-100 p-4 cursor-pointer">
+                <strong class="block text-sm text-parchment-900"><i class="fa-solid fa-lock mr-2"></i>Manter a cópia editável atual</strong>
+                <span class="block text-xs text-parchment-800/70 mt-1">Preserva as alterações já feitas no DOCX, mas ele ficará marcado como possivelmente desatualizado.</span>
+            </button>
+        </div>
+    </div>
+
+    <div id="sermonReaderModal" class="fixed inset-0 z-[80] hidden items-center justify-center p-3 sm:p-6 bg-parchment-900/70 backdrop-blur-sm">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-5xl h-[92vh] flex flex-col overflow-hidden">
+            <div class="px-5 py-3 bg-parchment-100 border-b border-parchment-200 flex items-center justify-between gap-3">
+                <div class="min-w-0"><h2 class="font-serif font-bold text-parchment-900">Leitor da Estante</h2><p id="sermonReaderFileName" class="text-[11px] text-parchment-800/65 truncate"></p></div>
+                <button type="button" onclick="app.closeDocumentReader()" class="w-9 h-9 rounded-lg hover:bg-parchment-200 text-parchment-800 flex items-center justify-center cursor-pointer" aria-label="Fechar leitor"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="sermonReaderContent" class="flex-1 overflow-auto p-4 sm:p-8 bg-white"><div class="text-sm text-parchment-700">Preparando documento...</div></div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         MODAL 3: AGENDAR / REGISTRAR PREGAÇÃO NO CALENDÁRIO
+    ====================================================================== -->
+    <div id="calendarScheduleModal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-parchment-900/50 backdrop-blur-xs overflow-y-auto">
+        <div class="bg-parchment-50 border border-parchment-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden my-8">
+            <div class="px-6 py-4 bg-parchment-100 border-b border-parchment-200 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <i class="fa-solid fa-calendar-check text-wood-700"></i>
+                    <h2 id="calendarModalTitle" class="font-serif text-lg font-bold text-parchment-900">Marcar Pregação</h2>
+                </div>
+                <button type="button" onclick="app.closeCalendarScheduleModal()" class="w-8 h-8 rounded-lg hover:bg-parchment-200 text-parchment-800 flex items-center justify-center transition cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <form id="calendarScheduleForm" onsubmit="app.handleCalendarScheduleSubmit(event)" class="p-6 space-y-4">
+                <input type="hidden" id="calEditingEventId">
+                <input type="hidden" id="calEditingSermonId">
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                            Data *
+                        </label>
+                        <input type="date" id="calDateInput" required
+                            class="w-full px-3 py-2 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                            Horário
+                        </label>
+                        <input type="time" id="calTimeInput"
+                            class="w-full px-3 py-2 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                        Local / Igreja / Culto *
+                    </label>
+                    <input type="text" id="calLocationInput" required placeholder="Ex: Igreja Batista Central - Culto Noite"
+                        class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800 mb-1">
+                        Esboço Registrado <span class="font-normal text-parchment-800/50">(Opcional)</span>
+                    </label>
+                    <select id="calSermonSelect"
+                        class="w-full px-3.5 py-2.5 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40 cursor-pointer">
+                        <option value="">Sem esboço vinculado (deixar em branco)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1">
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-parchment-800">
+                            Observação <span class="font-normal text-parchment-800/50">(Opcional)</span>
+                        </label>
+                        <span id="calNotesCounter" class="text-[11px] text-parchment-800/55">0/180</span>
+                    </div>
+                    <input type="text" id="calNotesInput" maxlength="180" oninput="app.updateCalNotesCounter()"
+                        placeholder="Ex: Tema pedido pelo pastor, 35 min de mensagem..."
+                        class="w-full px-3.5 py-2 bg-white border border-parchment-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-wood-600/40">
+                </div>
+
+                <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-parchment-200">
+                    <button type="button" onclick="app.closeCalendarScheduleModal()"
+                        class="px-4 py-2 rounded-xl text-xs font-medium text-parchment-800 hover:bg-parchment-200/70 transition cursor-pointer">
+                        Cancelar
+                    </button>
+                    <button type="submit" id="calSaveBtn"
+                        class="px-4 py-2 rounded-xl text-xs font-semibold bg-wood-700 hover:bg-wood-800 text-white shadow-2xs transition flex items-center gap-1.5 cursor-pointer">
+                        <i class="fa-solid fa-check"></i>
+                        <span>Salvar na Agenda</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+        <script type="module" src="/src/main.js"></script>
+</body>
+</html>

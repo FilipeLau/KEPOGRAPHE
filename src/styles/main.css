@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+        /* Tema 1: Pergaminho (Padrão atual bege/marrom) */
+        :root,
+        [data-theme="parchment"] {
+            --c-surface-50: 253 251 247;   /* #FDFBF7 */
+            --c-surface-100: 247 243 235;  /* #F7F3EB */
+            --c-surface-200: 239 231 214;  /* #EFE7D6 */
+            --c-surface-300: 226 212 183;  /* #E2D4B7 */
+            --c-ink-800: 74 63 53;         /* #4A3F35 */
+            --c-ink-900: 44 36 30;         /* #2C241E */
+            --c-accent-600: 140 98 57;     /* #8C6239 */
+            --c-accent-700: 111 78 46;     /* #6F4E2E */
+            --c-accent-800: 84 58 34;      /* #543A22 */
+            --c-scroll-track: #EFE7D6;
+            --c-scroll-thumb: #C7B699;
+            --c-scroll-thumb-hover: #A69273;
+            --c-accent-fg: #FDFBF7;
+        }
+
+        /* Tema 2: Claro Vivo (Fundo branco e cores mais vibrantes) */
+        [data-theme="light"] {
+            --c-surface-50: 255 255 255;   /* #FFFFFF */
+            --c-surface-100: 248 250 252;  /* #F8FAFC */
+            --c-surface-200: 226 232 240;  /* #E2E8F0 */
+            --c-surface-300: 203 213 225;  /* #CBD5E1 */
+            --c-ink-800: 51 65 85;         /* #334155 */
+            --c-ink-900: 15 23 42;         /* #0F172A */
+            --c-accent-600: 79 70 229;     /* #4F46E5 Indigo vivo */
+            --c-accent-700: 67 56 202;     /* #4338CA */
+            --c-accent-800: 55 48 163;     /* #3730A3 */
+            --c-scroll-track: #F1F5F9;
+            --c-scroll-thumb: #CBD5E1;
+            --c-scroll-thumb-hover: #94A3B8;
+            --c-accent-fg: #FFFFFF;
+        }
+
+        /* Tema 3: Escuro Discreto (Fundo preto/cinza bem escuro e paleta monocromática) */
+        [data-theme="dark"] {
+            --c-surface-50: 24 24 27;      /* #18181B */
+            --c-surface-100: 9 9 11;       /* #09090B */
+            --c-surface-200: 39 39 42;     /* #27272A */
+            --c-surface-300: 63 63 70;     /* #3F3F46 */
+            --c-ink-800: 212 212 216;      /* #D4D4D8 */
+            --c-ink-900: 244 244 245;      /* #F4F4F5 */
+            --c-accent-600: 113 113 122;   /* #71717A Zinc discreto */
+            --c-accent-700: 82 82 91;      /* #52525B */
+            --c-accent-800: 63 63 70;      /* #3F3F46 */
+            --c-scroll-track: #18181B;
+            --c-scroll-thumb: #3F3F46;
+            --c-scroll-thumb-hover: #52525B;
+            --c-accent-fg: #F4F4F5;
+        }
+
+        body {
+            background-color: rgb(var(--c-surface-100));
+            color: rgb(var(--c-ink-900));
+            font-family: 'Inter', sans-serif;
+            transition: background-color 0.25s ease, color 0.25s ease;
+        }
+
+        /* Adaptações discretas para o tema escuro em áreas que usam bg-white fixo */
+        [data-theme="dark"] .bg-white {
+            background-color: #1F1F23 !important;
+            color: #F4F4F5 !important;
+            border-color: #3F3F46 !important;
+        }
+        [data-theme="dark"] .bg-white:hover {
+            background-color: #27272A !important;
+        }
+        [data-theme="dark"] input,
+        [data-theme="dark"] select,
+        [data-theme="dark"] textarea {
+            background-color: #18181B !important;
+            color: #F4F4F5 !important;
+            border-color: #3F3F46 !important;
+        }
+        [data-theme="dark"] .bg-amber-50,
+        [data-theme="dark"] .bg-amber-50\/90,
+        [data-theme="dark"] .bg-amber-100,
+        [data-theme="dark"] .bg-amber-100\/80 {
+            background-color: #232327 !important;
+            border-color: #3F3F46 !important;
+            color: #E4E4E7 !important;
+        }
+        [data-theme="dark"] .text-amber-950,
+        [data-theme="dark"] .text-amber-900,
+        [data-theme="dark"] .text-amber-900\/80,
+        [data-theme="dark"] .text-amber-900\/75,
+        [data-theme="dark"] .text-amber-800 {
+            color: #E4E4E7 !important;
+        }
+        /* As lombadas usam cores HSL calculadas por tema. Mantemos a saturação
+           também no modo escuro para que temas diferentes continuem distinguíveis. */
+        [data-theme="dark"] .book-spine {
+            filter: brightness(0.88);
+        }
+
+        /* Tela de Abertura (Splash Screen) */
+        #splashScreen {
+            opacity: 1;
+            visibility: visible;
+            transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.45s ease;
+        }
+        #splashScreen.splash-hidden {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        @keyframes splashFadeUp {
+            from { opacity: 0; transform: translateY(10px) scale(0.97); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .splash-content {
+            animation: splashFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes splashBar {
+            from { transform: scaleX(0); }
+            to { transform: scaleX(1); }
+        }
+        .splash-progress-bar {
+            transform-origin: left;
+            animation: splashBar 1s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+        }
+
+        /* O Google Picker controla o próprio posicionamento. Não sobrescrever
+           .picker-dialog: isso pode deslocar a janela e alterar o scroll da página. */
+        html.picker-open {
+            overflow: hidden !important;
+        }
+
+        .book-card {
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+        }
+
+        .book-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 12px 24px -8px rgba(44, 36, 30, 0.14);
+        }
+
+        .book-spine {
+            box-shadow: inset -4px 0 8px rgba(0, 0, 0, 0.14);
+        }
+
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: var(--c-scroll-track);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: var(--c-scroll-thumb);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: var(--c-scroll-thumb-hover);
+        }
+    
