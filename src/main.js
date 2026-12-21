@@ -1,4 +1,3 @@
-import './firebase-global.js'; // precisa vir antes do código legado
 import '@fortawesome/fontawesome-free/css/all.min.css';
 import './styles/main.css';
 import './legacy/app.js';

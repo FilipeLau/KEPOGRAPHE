@@ -1,52 +1,22 @@
-// Código da v26, movido sem alterações de lógica. Será fatiado em módulos na Fase 1.
+// Código da v26, movido sem alterações de lógica. Está sendo fatiado em módulos (Fase 1).
+import { db } from '../firebase.js';
+import { onUserChanged, signInWithGoogle as signInWithGoogleAccount, signOut as signOutAccount } from '../auth.js';
+import { describeAuthError, getCurrentDomain } from '../auth-errors.js';
+import { requestDriveAccessToken as requestDriveToken, clearDriveToken } from '../drive/token.js';
+import { driveErrorFromResponse, isDriveQuotaError, DRIVE_STORAGE_URL } from '../drive/errors.js';
+import { downloadDriveFile, saveBlobAs } from '../drive/download.js';
+import { fetchWithTimeout } from '../drive/http.js';
+import { getOrCreateAppFolder } from '../drive/folder.js';
+import { createGoogleDoc, uploadFile, updateFileContent, renameFile, trashFile, guessMime } from '../drive/files.js';
+import { openPicker } from '../drive/picker.js';
+import { DRIVE_CONFIG, PRIMARY_LOCAL_KEY, LEGACY_LOCAL_KEY } from '../config.js';
+import { getGeminiApiKey, hasGeminiApiKey, saveGeminiApiKey as saveApiKey, clearGeminiApiKey as clearApiKey } from '../ai/api-key.js';
+import { callGeminiCataloger, GEMINI_MODEL } from '../ai/gemini.js';
+import { heuristicLocalCataloger } from '../ai/heuristic.js';
+import { getLocalIsoDate } from '../utils/date.js';
+import { THEMES, getSavedTheme, nextTheme, setTheme } from '../theme.js';
+
         (function () {
-            const firebaseConfig = {
-                apiKey: "AIzaSyDOORQU-cL-5bsPM5wmjOMt8UM68sX20DM",
-                authDomain: "estante-de-sermoes.firebaseapp.com",
-                projectId: "estante-de-sermoes",
-                storageBucket: "estante-de-sermoes.firebasestorage.app",
-                messagingSenderId: "187663560698",
-                appId: "1:187663560698:web:d8e2d9eb340b8d4a83fe43",
-                measurementId: "G-4GL7K39VTT"
-            };
-
-            const DRIVE_CONFIG = {
-                clientId: "187663560698-jg3caet89n1v1lugkahmf1t2up4sh0pq.apps.googleusercontent.com",
-                pickerApiKey: "AIzaSyD2qvIR3rbpF-CQgIieqdLdxqY6Yfg7mdU",
-                appId: "187663560698",
-                scope: "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly",
-                folderName: "Estante de Sermões"
-            };
-
-            if (!firebase.apps.length) {
-                firebase.initializeApp(firebaseConfig);
-            }
-            const auth = firebase.auth();
-            const db = firebase.firestore();
-
-            db.enablePersistence({ synchronizeTabs: true }).catch((err) => {
-                if (err.code === 'failed-precondition') {
-                    console.warn('Persistência offline ativa em outra aba.');
-                } else if (err.code === 'unimplemented') {
-                    console.warn('Ambiente atual não suporta persistência offline.');
-                }
-            });
-
-            const googleProvider = new firebase.auth.GoogleAuthProvider();
-            googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-            const PRIMARY_LOCAL_KEY = 'estante_sermoes_v1';
-            const LEGACY_LOCAL_KEY = 'homilia_shelf_sermons_v1';
-            const GEMINI_API_KEY_STORAGE = 'homilia_shelf_gemini_api_key_v1';
-
-            // Data local (YYYY-MM-DD) no fuso do dispositivo.
-            // Evita o bug de toISOString(), que devolve a data em UTC e "adianta" o dia à noite no Brasil.
-            function getLocalIsoDate(d = new Date()) {
-                const y = d.getFullYear();
-                const m = String(d.getMonth() + 1).padStart(2, '0');
-                const day = String(d.getDate()).padStart(2, '0');
-                return `${y}-${m}-${day}`;
-            }
 
             class SermonRepository {
                 constructor() {
@@ -698,7 +668,7 @@
                         sortDir: 'desc',
                         listThemeFilters: [],
                         listStatusFilter: 'ALL',
-                        theme: localStorage.getItem('estante_theme_v1') || 'parchment',
+                        theme: getSavedTheme(),
                         splashDone: false,
                         authResolved: false,
                         calendarMonth: new Date().getMonth(),
@@ -714,11 +684,6 @@
                     this._activeBusyOperations = new Map();
                     this._busyOperationSequence = 0;
                     this.linkedDriveFileMeta = null;
-                    this.driveTokenMemory = {
-                        accessToken: null,
-                        expiresAt: 0
-                    };
-                    this.pickerApiLoaded = false;
 
                     this.spineColors = [
                         { bg: 'bg-amber-800', border: 'border-amber-900', badge: 'bg-amber-100 text-amber-900' },
@@ -817,43 +782,20 @@
                 }
 
                 cycleTheme() {
-                    const order = ['parchment', 'light', 'dark'];
-                    const nextIdx = (order.indexOf(this.state.theme) + 1) % order.length;
-                    this._applyTheme(order[nextIdx], true);
+                    this._applyTheme(nextTheme(this.state.theme), true);
                 }
 
                 _applyTheme(themeName, notify = false) {
-                    const validThemes = ['parchment', 'light', 'dark'];
-                    const target = validThemes.includes(themeName) ? themeName : 'parchment';
+                    const target = setTheme(themeName);
                     this.state.theme = target;
-                    document.documentElement.setAttribute('data-theme', target);
-                    localStorage.setItem('estante_theme_v1', target);
-
-                    const metaTheme = document.querySelector('meta[name="theme-color"]');
-                    const btn = document.getElementById('themeToggleBtn');
-                    const icon = document.getElementById('themeToggleIcon');
-
-                    const meta = {
-                        parchment: { color: '#6F4E2E', icon: 'fa-solid fa-swatchbook text-sm', label: 'Tema Pergaminho (clique para Claro)' },
-                        light: { color: '#4338CA', icon: 'fa-solid fa-sun text-sm', label: 'Tema Claro Vivo (clique para Escuro)' },
-                        dark: { color: '#09090B', icon: 'fa-solid fa-moon text-sm', label: 'Tema Escuro (clique para Pergaminho)' }
-                    }[target];
-
-                    if (metaTheme) metaTheme.setAttribute('content', meta.color);
-                    if (icon) icon.className = meta.icon;
-                    if (btn) btn.title = meta.label;
-
-                    if (notify) {
-                        const names = { parchment: 'Pergaminho', light: 'Claro Vivo', dark: 'Escuro' };
-                        this.showToast(`Tema alterado para: ${names[target]}`);
-                    }
+                    if (notify) this.showToast(`Tema alterado para: ${THEMES[target].name}`);
                 }
 
                 /* =============================================================
                    AUTENTICAÇÃO GOOGLE (FIREBASE AUTH)
                 ============================================================= */
                 _initAuth() {
-                    auth.onAuthStateChanged((user) => {
+                    onUserChanged((user) => {
                         this.state.authResolved = true;
                         if (user) {
                             this.state.authMode = 'cloud';
@@ -870,7 +812,7 @@
                         } else if (this.state.authMode !== 'local') {
                             this.state.authMode = 'unauthenticated';
                             this.state.currentUser = null;
-                            this.driveTokenMemory = { accessToken: null, expiresAt: 0 };
+                            clearDriveToken();
                             this.repo.disconnectCloud();
                             if (this.state.splashDone) {
                                 this._showAuthScreen();
@@ -890,7 +832,7 @@
                     btnText.textContent = 'Abrindo login do Google...';
 
                     try {
-                        await auth.signInWithPopup(googleProvider);
+                        await signInWithGoogleAccount();
                         this.showToast('Bem-vindo! Sua estante está sincronizada.');
                     } catch (error) {
                         console.error('Erro no signInWithPopup:', error);
@@ -907,28 +849,15 @@
                     const msgEl = document.getElementById('authErrorMessage');
                     const domainBox = document.getElementById('authErrorDomainBox');
                     const domainCode = document.getElementById('authCurrentDomainCode');
-                    const currentDomain = window.location.hostname || window.location.host || 'localhost';
 
-                    domainBox.classList.add('hidden');
+                    const info = describeAuthError(error, getCurrentDomain());
 
-                    if (error.code === 'auth/unauthorized-domain') {
-                        titleEl.textContent = 'Domínio não autorizado no Firebase Authentication';
-                        msgEl.innerHTML = `O domínio <strong>${currentDomain}</strong> ainda não consta na lista de domínios permitidos. Vá em <strong>Firebase Console &gt; Authentication &gt; Settings &gt; Authorized domains</strong>, clique em <em>Adicionar domínio</em> e inclua o domínio abaixo:`;
-                        domainCode.textContent = currentDomain;
-                        domainBox.classList.remove('hidden');
-                    } else if (error.code === 'auth/popup-blocked') {
-                        titleEl.textContent = 'Pop-up bloqueado pelo navegador';
-                        msgEl.textContent = `O navegador bloqueou a janela do Google para ${currentDomain}. Permita pop-ups nas configurações do site e clique em "Entrar com Google" novamente.`;
-                    } else if (error.code === 'auth/popup-closed-by-user') {
-                        titleEl.textContent = 'Janela fechada antes de concluir';
-                        msgEl.textContent = 'A janela de login do Google foi fechada antes da conclusão. Tente novamente.';
-                    } else if (error.code === 'auth/operation-not-allowed') {
-                        titleEl.textContent = 'Login com Google não ativado no Firebase';
-                        msgEl.textContent = 'Ative o provedor Google em Firebase Console > Authentication > Sign-in method.';
-                    } else {
-                        titleEl.textContent = 'Erro ao entrar com Google';
-                        msgEl.textContent = error.message || 'Não foi possível autenticar sua conta Google.';
-                    }
+                    titleEl.textContent = info.title;
+                    if (info.isHtml) msgEl.innerHTML = info.message;
+                    else msgEl.textContent = info.message;
+
+                    domainBox.classList.toggle('hidden', !info.showDomainBox);
+                    if (info.showDomainBox) domainCode.textContent = info.domain;
 
                     errorBox.classList.remove('hidden');
                 }
@@ -957,7 +886,7 @@
                 }
 
                 async signOutUser() {
-                    this.driveTokenMemory = { accessToken: null, expiresAt: 0 };
+                    clearDriveToken();
 
                     if (this.state.authMode === 'local') {
                         this.state.authMode = 'unauthenticated';
@@ -969,7 +898,7 @@
                         this.closeDetailModal();
                         this.closeFormModal();
                         this.closeNewSermonChoiceModal();
-                        await auth.signOut();
+                        await signOutAccount();
                         this.showToast('Sessão encerrada.');
                     } catch (error) {
                         console.error('Erro ao sair:', error);
@@ -1043,203 +972,73 @@
                    GOOGLE IDENTITY SERVICES (TOKEN EM MEMÓRIA) + DRIVE + PICKER
                 ============================================================= */
                 // Toda chamada externa tem prazo máximo: nenhuma integração pode prender a interface indefinidamente.
-                async _fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
-                    const controller = new AbortController();
-                    const externalSignal = options.signal;
-                    let timedOut = false;
-                    let timerFinished = false;
-                    let timeoutId;
-                    const clearTimer = () => { if (!timerFinished) { timerFinished = true; clearTimeout(timeoutId); } };
-                    const onExternalAbort = () => controller.abort(externalSignal.reason);
-                    if (externalSignal) {
-                        if (externalSignal.aborted) controller.abort(externalSignal.reason);
-                        else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-                    }
-                    timeoutId = setTimeout(() => {
-                        timedOut = true;
-                        controller.abort(new DOMException('Tempo limite excedido', 'TimeoutError'));
-                    }, timeoutMs);
-                    const timeoutError = () => new Error(`O serviço externo não concluiu a operação em ${Math.round(timeoutMs / 1000)} segundos. A espera foi interrompida. Confira o estado do arquivo no Drive antes de repetir a ação.`);
-                    try {
-                        const response = await fetch(url, { ...options, signal: controller.signal });
-                        // O prazo permanece ativo até o corpo ser integralmente lido (json/text/blob etc.).
-                        const bodyMethods = ['json', 'text', 'blob', 'arrayBuffer', 'formData'];
-                        for (const method of bodyMethods) {
-                            const original = response[method]?.bind(response);
-                            if (!original) continue;
-                            response[method] = async (...args) => {
-                                try {
-                                    const result = await original(...args);
-                                    clearTimer();
-                                    return result;
-                                } catch (error) {
-                                    clearTimer();
-                                    if (timedOut) throw timeoutError();
-                                    throw error;
-                                }
-                            };
-                        }
-                        if (!response.body || response.status === 204 || options.method?.toUpperCase() === 'HEAD') clearTimer();
-                        return response;
-                    } catch (error) {
-                        clearTimer();
-                        if (timedOut) throw timeoutError();
-                        if (externalSignal?.aborted) throw new Error('Operação cancelada.');
-                        throw error;
-                    } finally {
-                        externalSignal?.removeEventListener('abort', onExternalAbort);
-                        // Se o consumidor não ler o corpo, o temporizador ainda abortará a requisição.
-                    }
+                _fetchWithTimeout(url, options = {}, timeoutMs) {
+                    return fetchWithTimeout(url, options, timeoutMs);
                 }
 
                 async requestDriveAccessToken() {
-                    const now = Date.now();
-                    if (this.driveTokenMemory.accessToken && now < this.driveTokenMemory.expiresAt - 60000) {
-                        return this.driveTokenMemory.accessToken;
-                    }
-
-                    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
-                        throw new Error('Google Identity Services ainda não carregou. Recarregue a página e tente novamente.');
-                    }
-
-                    const loginHint = this.state.currentUser?.email || '';
-
-                    return new Promise((resolve, reject) => {
-                        let settled = false;
-                        const tokenTimeout = setTimeout(() => {
-                            if (settled) return;
-                            settled = true;
-                            reject(new Error('A autorização do Google não foi concluída. Verifique se a janela de autorização foi bloqueada e tente novamente.'));
-                        }, 45000);
-                        const finish = (fn, value) => {
-                            if (settled) return;
-                            settled = true;
-                            clearTimeout(tokenTimeout);
-                            fn(value);
-                        };
-                        const tokenClient = window.google.accounts.oauth2.initTokenClient({
-                            client_id: DRIVE_CONFIG.clientId,
-                            scope: DRIVE_CONFIG.scope,
-                            hint: loginHint,
-                            callback: (response) => {
-                                if (response && response.error) {
-                                    finish(reject, new Error(response.error_description || response.error));
-                                    return;
-                                }
-                                if (!response || !response.access_token) {
-                                    finish(reject, new Error('Token do Google Drive não retornado.'));
-                                    return;
-                                }
-                                const expiresInSec = Number(response.expires_in || 3600);
-                                this.driveTokenMemory = {
-                                    accessToken: response.access_token,
-                                    expiresAt: Date.now() + expiresInSec * 1000
-                                };
-                                finish(resolve, response.access_token);
-                            }
-                        });
-
-                        try {
-                            tokenClient.requestAccessToken({ prompt: this.driveTokenMemory.accessToken ? '' : 'consent' });
-                        } catch (error) {
-                            finish(reject, new Error(`Não foi possível iniciar a autorização do Google: ${error.message || error}`));
-                        }
+                    return requestDriveToken({
+                        clientId: DRIVE_CONFIG.clientId,
+                        scope: DRIVE_CONFIG.scope,
+                        loginHint: this.state.currentUser?.email || ''
                     });
                 }
 
-                async _ensurePickerApiLoaded() {
-                    if (this.pickerApiLoaded && window.google && window.google.picker) {
-                        return;
-                    }
-                    if (!window.gapi) {
-                        throw new Error('API do Google (gapi) não carregou ainda.');
-                    }
+                /* =============================================================
+                   DRIVE CHEIO E DOWNLOAD DE DOCUMENTOS
+                ============================================================= */
+                // Se o erro for de Drive sem espaço, mostra o aviso e devolve true (quem chamou deve parar).
+                _handleDriveQuotaError(error, { file = null } = {}) {
+                    if (!isDriveQuotaError(error)) return false;
+                    this.quotaFile = file || null;
+                    document.getElementById('driveQuotaDownloadBtn').classList.toggle('hidden', !this.quotaFile);
+                    document.getElementById('driveQuotaFileName').textContent = this.quotaFile ? this.quotaFile.name : '';
+                    document.getElementById('driveQuotaStorageLink').href = DRIVE_STORAGE_URL;
+                    const modal = document.getElementById('driveQuotaModal');
+                    modal.classList.remove('hidden');
+                    modal.classList.add('flex');
+                    return true;
+                }
 
-                    await new Promise((resolve, reject) => {
-                        let settled = false;
-                        const timeoutId = setTimeout(() => {
-                            if (settled) return;
-                            settled = true;
-                            reject(new Error('O Google Picker demorou para responder. Tente novamente.'));
-                        }, 20000);
-                        window.gapi.load('picker', {
-                            callback: () => {
-                                if (settled) return;
-                                settled = true;
-                                clearTimeout(timeoutId);
-                                this.pickerApiLoaded = true;
-                                resolve();
-                            },
-                            onerror: () => {
-                                if (settled) return;
-                                settled = true;
-                                clearTimeout(timeoutId);
-                                reject(new Error('Falha ao carregar Google Picker API.'));
-                            }
+                closeDriveQuotaModal() {
+                    const modal = document.getElementById('driveQuotaModal');
+                    modal.classList.add('hidden');
+                    modal.classList.remove('flex');
+                    this.quotaFile = null;
+                }
+
+                downloadQuotaFile() {
+                    if (!this.quotaFile) return;
+                    saveBlobAs(this.quotaFile, this.quotaFile.name);
+                }
+
+                async downloadSermonDocument(sermonId, which = 'original') {
+                    const sermon = this.repo.getById(sermonId);
+                    const fileId = which === 'editable' ? sermon?.editableFileId : sermon?.driveFileId;
+                    if (!fileId) return this.showToast('Este documento não está vinculado ao Drive.', 'error');
+                    try {
+                        this.showToast('Preparando o download...');
+                        const token = await this.requestDriveAccessToken();
+                        const { blob, filename } = await downloadDriveFile(token, fileId, {
+                            onFailure: async (context, res) => driveErrorFromResponse(context, res.status, await res.text().catch(() => ''), 160)
                         });
-                    });
+                        saveBlobAs(blob, filename);
+                    } catch (error) {
+                        console.error('Erro ao baixar documento:', error);
+                        const msg = error.kind === 'notFound' || error.status === 403
+                            ? 'Sem permissão para este arquivo ou ele não existe mais no Drive.'
+                            : (error.message || 'Não foi possível baixar o documento.');
+                        this.showToast(msg, 'error');
+                    }
                 }
 
                 async _getOrCreatePreacherFolder(accessToken) {
-                    if (this.repo.mode === 'cloud' && this.repo.userId) {
-                        const savedFolderId = await this.repo.getDriveFolderId();
-                        if (savedFolderId) {
-                            const checkRes = await this._fetchWithTimeout(
-                                `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(savedFolderId)}?fields=id,trashed`,
-                                { headers: { Authorization: `Bearer ${accessToken}` } }
-                            );
-                            if (checkRes.ok) {
-                                const checkData = await checkRes.json();
-                                if (!checkData.trashed && checkData.id) {
-                                    return checkData.id;
-                                }
-                            }
-                        }
-                    }
-
-                    // Sem id salvo (ex.: modo local): procura uma pasta já criada pelo app antes de criar outra
-                    try {
-                        const q = `name='${DRIVE_CONFIG.folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
-                        const findRes = await this._fetchWithTimeout(
-                            `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`,
-                            { headers: { Authorization: `Bearer ${accessToken}` } }
-                        );
-                        if (findRes.ok) {
-                            const found = await findRes.json();
-                            if (found.files && found.files.length > 0) {
-                                if (this.repo.mode === 'cloud' && this.repo.userId) {
-                                    await this.repo.saveDriveFolderId(found.files[0].id);
-                                }
-                                return found.files[0].id;
-                            }
-                        }
-                    } catch (err) {
-                        console.error('Não foi possível confirmar se a pasta da Estante já existe no Drive:', err);
-                        throw new Error('Não foi possível verificar a pasta da Estante no Google Drive. Para evitar criar pastas duplicadas, a operação foi interrompida. Tente novamente em instantes.');
-                    }
-
-                    const createFolderRes = await this._fetchWithTimeout('https://www.googleapis.com/drive/v3/files?fields=id,name', {
-                        method: 'POST',
-                        headers: {
-                            Authorization: `Bearer ${accessToken}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            name: DRIVE_CONFIG.folderName,
-                            mimeType: 'application/vnd.google-apps.folder'
-                        })
+                    const isCloud = this.repo.mode === 'cloud' && this.repo.userId;
+                    return getOrCreateAppFolder(accessToken, {
+                        folderName: DRIVE_CONFIG.folderName,
+                        savedFolderId: isCloud ? await this.repo.getDriveFolderId() : null,
+                        onFolderResolved: async (folderId) => { if (isCloud) await this.repo.saveDriveFolderId(folderId); }
                     });
-
-                    if (!createFolderRes.ok) {
-                        const errText = await createFolderRes.text();
-                        throw new Error(`Não foi possível criar a pasta no Drive (${createFolderRes.status}): ${errText}`);
-                    }
-
-                    const folderData = await createFolderRes.json();
-                    if (this.repo.mode === 'cloud' && this.repo.userId) {
-                        await this.repo.saveDriveFolderId(folderData.id);
-                    }
-                    return folderData.id;
                 }
 
                 async createNewSermonDocAndCard() {
@@ -1255,25 +1054,7 @@
                         const accessToken = await this.requestDriveAccessToken();
                         const folderId = await this._getOrCreatePreacherFolder(accessToken);
 
-                        const createDocRes = await this._fetchWithTimeout('https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink', {
-                            method: 'POST',
-                            headers: {
-                                Authorization: `Bearer ${accessToken}`,
-                                'Content-Type': 'application/json'
-                            },
-                            body: JSON.stringify({
-                                name: docTitle,
-                                mimeType: 'application/vnd.google-apps.document',
-                                parents: [folderId]
-                            })
-                        });
-
-                        if (!createDocRes.ok) {
-                            const errText = await createDocRes.text();
-                            throw new Error(`Falha ao criar documento no Drive (${createDocRes.status}): ${errText}`);
-                        }
-
-                        const docFile = await createDocRes.json();
+                        const docFile = await createGoogleDoc(accessToken, { name: docTitle, folderId });
                         const webViewLink = docFile.webViewLink || `https://docs.google.com/document/d/${docFile.id}/edit`;
 
                         const createdSermonId = await this.repo.save({
@@ -1300,6 +1081,7 @@
                         }
                     } catch (error) {
                         console.error('Erro ao criar novo sermão no Drive:', error);
+                        if (this._handleDriveQuotaError(error)) return;
                         if (error.message && error.message.toLowerCase().includes('permission')) {
                             document.getElementById('firestoreRulesBanner').classList.remove('hidden');
                         }
@@ -1328,41 +1110,27 @@
 
                     try {
                         const accessToken = await this.requestDriveAccessToken();
-                        await this._ensurePickerApiLoaded();
-
-                        const picker = new window.google.picker.PickerBuilder()
-                            .setAppId(DRIVE_CONFIG.appId)
-                            .setDeveloperKey(DRIVE_CONFIG.pickerApiKey)
-                            .setOAuthToken(accessToken)
-                            .setOrigin(window.location.origin)
-                            .addView(new window.google.picker.DocsView().setIncludeFolders(true))
-                            .setSize(Math.min(1051, Math.round(window.innerWidth * 0.95)), Math.min(650, Math.round(window.innerHeight * 0.9)))
-                            .setCallback(async (data) => {
-                                if (data.action === window.google.picker.Action.PICKED && data.docs && data.docs.length > 0) {
-                                    unlockPageScroll();
-                                    const picked = data.docs[0];
-                                    const url = picked.url || `https://drive.google.com/file/d/${picked.id}/view`;
-                                    document.getElementById('driveUrlInput').value = url;
-                                    document.getElementById('driveFileIdInput').value = picked.id || '';
-
-                                    const titleField = document.getElementById('titleInput');
-                                    if (!titleField.value.trim() && picked.name) {
-                                        titleField.value = picked.name.replace(/\.(docx|doc|txt|md|pdf)$/i, '');
-                                    }
-
-                                    this.showToast(`Arquivo "${picked.name}" vinculado! Lendo conteúdo para a IA...`);
-                                    await this.fetchTextFromDriveLink(true, picked.id, accessToken);
-                                } else if (
-                                    data.action === window.google.picker.Action.CANCEL ||
-                                    data.action === window.google.picker.Action.CLOSE
-                                ) {
-                                    unlockPageScroll();
-                                }
-                            })
-                            .build();
-
                         lockPageScroll();
-                        picker.setVisible(true);
+                        await openPicker({
+                            token: accessToken,
+                            appId: DRIVE_CONFIG.appId,
+                            developerKey: DRIVE_CONFIG.pickerApiKey,
+                            onClose: unlockPageScroll,
+                            onPicked: async (picked) => {
+                                unlockPageScroll();
+                                const url = picked.url || `https://drive.google.com/file/d/${picked.id}/view`;
+                                document.getElementById('driveUrlInput').value = url;
+                                document.getElementById('driveFileIdInput').value = picked.id || '';
+
+                                const titleField = document.getElementById('titleInput');
+                                if (!titleField.value.trim() && picked.name) {
+                                    titleField.value = picked.name.replace(/\.(docx|doc|txt|md|pdf)$/i, '');
+                                }
+
+                                this.showToast(`Arquivo "${picked.name}" vinculado! Lendo conteúdo para a IA...`);
+                                await this.fetchTextFromDriveLink(true, picked.id, accessToken);
+                            }
+                        });
                         // Reforça a posição de rolagem após o Picker montar sua janela.
                         requestAnimationFrame(() => window.scrollTo(0, previousScrollY));
                     } catch (error) {
@@ -3007,36 +2775,7 @@
                 }
 
                 async _uploadBlobToDrive(file, folderId, accessToken) {
-                    const ext = (file.name.split('.').pop() || '').toLowerCase();
-                    const mimeByExt = {
-                        pdf: 'application/pdf',
-                        docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                        txt: 'text/plain', md: 'text/markdown', rtf: 'application/rtf',
-                        odt: 'application/vnd.oasis.opendocument.text',
-                        pages: 'application/vnd.apple.pages'
-                    };
-                    // Alguns navegadores classificam arquivos .pages como ZIP ou octet-stream.
-                    // Forçamos o MIME Apple Pages para preservar a identificação no Google Drive.
-                    const mime = ext === 'pages' ? mimeByExt.pages : (file.type || mimeByExt[ext] || 'application/octet-stream');
-                    const boundary = 'estante_' + Date.now().toString(36) + Math.random().toString(36).slice(2);
-                    const metadata = { name: file.name, parents: [folderId] };
-                    const body = new Blob([
-                        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
-                        `--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`, file,
-                        `\r\n--${boundary}--`
-                    ]);
-                    const res = await this._fetchWithTimeout('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,mimeType', {
-                        method: 'POST',
-                        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
-                        body
-                    });
-                    if (!res.ok) {
-                        const errText = await res.text();
-                        throw new Error(`Falha ao enviar o arquivo ao Drive (${res.status}): ${errText.slice(0, 160)}`);
-                    }
-                    const data = await res.json();
-                    return { id: data.id, name: data.name || file.name, mimeType: data.mimeType || mime,
-                        url: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view` };
+                    return uploadFile(accessToken, file, folderId);
                 }
 
                 async _createEditableDocx(originalFile, text) {
@@ -3107,7 +2846,7 @@
 
                 toggleApiKeyPanel() {
                     const panel = document.getElementById('apiKeyConfigPanel');
-                    const savedKey = localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+                    const savedKey = getGeminiApiKey();
                     document.getElementById('geminiApiKeyInput').value = savedKey;
                     panel.classList.toggle('hidden');
                 }
@@ -3118,21 +2857,21 @@
                         this.showToast('Cole uma chave API válida do Gemini.', 'error');
                         return;
                     }
-                    localStorage.setItem(GEMINI_API_KEY_STORAGE, key);
+                    saveApiKey(key);
                     this._refreshApiKeyUI();
                     document.getElementById('apiKeyConfigPanel').classList.add('hidden');
                     this.showToast('Chave API do Gemini salva neste navegador!');
                 }
 
                 clearGeminiApiKey() {
-                    localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+                    clearApiKey();
                     document.getElementById('geminiApiKeyInput').value = '';
                     this._refreshApiKeyUI();
                     this.showToast('Chave removida. Usando analisador local inteligente.');
                 }
 
                 _refreshApiKeyUI() {
-                    const hasKey = Boolean(localStorage.getItem(GEMINI_API_KEY_STORAGE));
+                    const hasKey = hasGeminiApiKey();
                     const label = document.getElementById('apiKeyStatusLabel');
                     label.textContent = hasKey ? 'Gemini API Ativa' : 'Configurar Chave API';
                 }
@@ -3175,10 +2914,10 @@
                     await new Promise(resolve => requestAnimationFrame(() => resolve()));
 
                     try {
-                        const apiKey = localStorage.getItem(GEMINI_API_KEY_STORAGE);
+                        const apiKey = getGeminiApiKey();
                         const result = apiKey
-                            ? await this._callGeminiCataloger(apiKey, rawText)
-                            : this._heuristicLocalCataloger(rawText);
+                            ? await callGeminiCataloger(apiKey, rawText)
+                            : heuristicLocalCataloger(rawText);
 
                         if (result.title) document.getElementById('titleInput').value = result.title;
                         if (result.scripture) document.getElementById('scriptureInput').value = result.scripture;
@@ -3190,12 +2929,12 @@
 
                         this.showToast(
                             apiKey
-                                ? 'Campos preenchidos com Gemini (gemini-3.8-flash). Revise e salve!'
+                                ? `Campos preenchidos com Gemini (${GEMINI_MODEL}). Revise e salve!`
                                 : 'Sem chave do Gemini: temas estimados por palavras-chave. Revise antes de salvar.'
                         );
                     } catch (error) {
                         console.error('Erro na catalogação com IA:', error);
-                        const fallback = this._heuristicLocalCataloger(rawText);
+                        const fallback = heuristicLocalCataloger(rawText);
                         if (fallback.title) document.getElementById('titleInput').value = fallback.title;
                         if (fallback.scripture) document.getElementById('scriptureInput').value = fallback.scripture;
                         if (fallback.series) document.getElementById('seriesInput').value = fallback.series;
@@ -3257,140 +2996,6 @@
                     if (!this._beginBusyOperation(key, message)) return;
                     try { return await task(); }
                     finally { this._endBusyOperation(key); }
-                }
-
-                _prepareTextForCataloging(text) {
-                    const clean = String(text || '').replace(/\r/g, '').trim();
-                    const limit = 30000;
-                    if (clean.length <= limit) return clean;
-                    // Para documentos longos, envia amostras do início, meio e conclusão.
-                    const chunk = Math.floor(limit / 3);
-                    const middleStart = Math.max(0, Math.floor(clean.length / 2) - Math.floor(chunk / 2));
-                    return [
-                        '=== INÍCIO DO DOCUMENTO ===\n' + clean.slice(0, chunk),
-                        '=== DESENVOLVIMENTO (TRECHO CENTRAL) ===\n' + clean.slice(middleStart, middleStart + chunk),
-                        '=== FINAL E CONCLUSÃO DO DOCUMENTO ===\n' + clean.slice(-chunk)
-                    ].join('\n\n[...trecho intermediário omitido para respeitar o limite...]\n\n');
-                }
-
-                async _callGeminiCataloger(apiKey, sermonText) {
-                    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-                    const payload = {
-                        systemInstruction: {
-                            parts: [{
-                                text: `Você é um editor teológico e bibliotecário homilético experiente, especializado em compreender sermões cristãos em português. Interprete a mensagem como um todo, não apenas palavras frequentes. IDENTIFIQUE a tese central que o pregador deseja comunicar, considerando desenvolvimento, argumentos, texto bíblico e aplicação. Não confunda o texto bíblico citado com o tema do sermão. TAGS: gere de 2 a 5 temas específicos, curtos e úteis para uma biblioteca pesquisável. A primeira tag deve ser o assunto dominante e mais específico. Prefira conceitos concretos (ex.: perdão e reconciliação, ansiedade e confiança em Deus, mordomia financeira, perseverança no sofrimento, identidade em Cristo). Evite categorias amplas como Fé, Graça, Bíblia, Vida Cristã, Deus ou Palavra, salvo quando forem realmente o foco específico. Não use palavras-chave só porque aparecem muitas vezes; considere a função delas no argumento. RESUMO: escreva uma síntese original de 2 a 4 frases (aprox. 45 a 80 palavras), em português claro. Explique a ideia central, como o sermão a desenvolve e qual implicação/aplicação apresenta. Não copie frases do documento, não reproduza os primeiros parágrafos, não faça lista de tópicos e não invente argumentos ausentes. O resumo deve permitir que alguém entenda a mensagem sem ler o sermão. Se o material for apenas um esboço curto, seja proporcional e não invente conteúdo. TÍTULO: proponha um título fiel ao foco, sem sensacionalismo. REFERÊNCIA: extraia apenas referências explicitamente presentes.`
-                            }]
-                        },
-                        contents: [{
-                            role: 'user',
-                            parts: [{
-                                text: `Leia o material abaixo considerando início, desenvolvimento e conclusão. Retorne JSON com title, scripture, series, tags (2 a 5 temas específicos; primeira tag = tema principal) e summary (síntese autoral de 2 a 4 frases, aproximadamente 45 a 80 palavras). Não transforme as primeiras linhas em resumo.\n\nTEXTO DO SERMÃO:\n${this._prepareTextForCataloging(sermonText)}`
-                            }]
-                        }],
-                        generationConfig: {
-                            responseMimeType: 'application/json',
-                            responseSchema: {
-                                type: 'OBJECT',
-                                properties: {
-                                    title: { type: 'STRING' },
-                                    scripture: { type: 'STRING' },
-                                    series: { type: 'STRING' },
-                                    tags: { type: 'ARRAY', items: { type: 'STRING' } },
-                                    summary: { type: 'STRING' }
-                                },
-                                required: ['title', 'scripture', 'tags', 'summary']
-                            }
-                        }
-                    };
-
-                    const res = await this._fetchWithTimeout(endpoint, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload),
-                        signal: AbortSignal.timeout(90000)
-                    });
-
-                    if (!res.ok) {
-                        throw new Error(`HTTP ${res.status}`);
-                    }
-
-                    const data = await res.json();
-                    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-                    if (!rawJson) {
-                        throw new Error('Resposta vazia do Gemini');
-                    }
-                    return JSON.parse(rawJson);
-                }
-
-                _heuristicLocalCataloger(text) {
-                    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-                    const title = (lines[0] || 'Sermão sem Título').replace(/^#+\s*/, '').slice(0, 90);
-
-                    const scriptureRegex = /\b(?:1|2|3)?\s?(?:Gênesis|Gn|Êxodo|Ex|Levítico|Lv|Números|Nm|Deuteronômio|Dt|Josué|Js|Juízes|Jz|Rute|Rt|Samuel|Sm|Reis|Rs|Crônicas|Cr|Esdras|Ed|Neemias|Ne|Ester|Et|Jó|Salmos|Sl|Provérbios|Pv|Eclesiastes|Ec|Cantares|Ct|Isaías|Is|Jeremias|Jr|Lamentações|Lm|Ezequiel|Ez|Daniel|Dn|Oséias|Os|Joel|Jl|Amós|Am|Obadias|Ob|Jonas|Jn|Miquéias|Mq|Naum|Na|Habacuque|Hc|Sofonias|Sf|Ageu|Ag|Zacarias|Zc|Malaquias|Ml|Mateus|Mt|Marcos|Mc|Lucas|Lc|João|Jo|Atos|At|Romanos|Rm|Coríntios|Co|Gálatas|Gl|Efésios|Ef|Filipenses|Fp|Colossenses|Cl|Tessalonicenses|Ts|Timóteo|Tm|Tito|Tt|Filemom|Fm|Hebreus|Hb|Tiago|Tg|Pedro|Pe|Judas|Jd|Apocalipse|Ap)\s+\d+(?::\d+(?:-\d+)?)?/i;
-                    const scriptureMatch = text.match(scriptureRegex);
-                    const scripture = scriptureMatch ? scriptureMatch[0].trim() : '';
-
-                    const seriesMatch = text.match(/série\s*[:\-]\s*(.+)/i);
-                    const series = seriesMatch ? seriesMatch[1].trim().slice(0, 60) : '';
-
-                    const themeKeywords = [
-                        { term: 'Salvação', words: ['salvação', 'salvo', 'salvos', 'salvador', 'redenção'] },
-                        { term: 'Santidade', words: ['santidade', 'santificação', 'santo', 'pureza'] },
-                        { term: 'Arrependimento', words: ['arrependimento', 'arrepender', 'conversão', 'confissão'] },
-                        { term: 'Adoração', words: ['adoração', 'adorar', 'louvor', 'louvar'] },
-                        { term: 'Sofrimento', words: ['sofrimento', 'aflição', 'tribulação', 'provação', 'dor'] },
-                        { term: 'Amor', words: ['amor', 'amar', 'amai'] },
-                        { term: 'Graça', words: ['graça', 'favor', 'perdão', 'justificação', 'misericórdia'] },
-                        { term: 'Fé', words: ['fé', 'confiança', 'crer', 'creia'] },
-                        { term: 'Oração', words: ['oração', 'orar', 'intercessão', 'clamor'] },
-                        { term: 'Família', words: ['família', 'casamento', 'filhos', 'pais', 'lar'] },
-                        { term: 'Missões', words: ['missão', 'missões', 'evangelho', 'testemunho', 'nações'] },
-                        { term: 'Liderança', words: ['liderança', 'servo', 'pastor', 'cuidar', 'discipulado'] },
-                        { term: 'Esperança', words: ['esperança', 'promessa', 'futuro', 'eterno', 'reino'] }
-                    ];
-
-                    const lowerText = text.normalize('NFC').toLowerCase();
-                    // Conta só palavras inteiras e ordena pelo tema mais presente no texto
-                    const countWord = w => (lowerText.match(new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'gu')) || []).length;
-                    const scored = themeKeywords
-                        .map(k => ({ term: k.term, score: k.words.reduce((n, w) => n + countWord(w), 0) }))
-                        .filter(k => k.score > 0)
-                        .sort((a, b) => b.score - a.score);
-                    // Descarta menções de passagem: exige ao menos 1/3 da pontuação do tema principal
-                    const detectedTags = scored
-                        .filter(k => k.score >= scored[0].score / 3)
-                        .map(k => k.term)
-                        .slice(0, 3);
-
-                    if (detectedTags.length === 0) detectedTags.push('Palavra');
-
-                    // Fallback local: seleciona frases representativas do corpo, não uma cópia da abertura.
-                    const sentenceCandidates = text.replace(/\r/g, ' ')
-                        .split(/(?<=[.!?])\s+|\n+/)
-                        .map(v => v.replace(/^[-*#\d.)\s]+/, '').trim())
-                        .filter(v => v.length >= 45 && v.length <= 420);
-                    const stop = new Set(['este','essa','isso','para','como','mais','sobre','quando','porque','também','muito','nosso','nossa','você','vocês','então','assim','onde','será','pela','pelos','pelas','entre','deste','dessa','aquele','aquela','com','uma','por','dos','das','não','são','tem','seus','suas']);
-                    const tokens = v => (v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z]{4,}/g) || []).filter(w => !stop.has(w));
-                    const freq = new Map();
-                    sentenceCandidates.forEach(sentence => tokens(sentence).forEach(word => freq.set(word, (freq.get(word) || 0) + 1)));
-                    const scoredSentences = sentenceCandidates.map((sentence, index) => {
-                        const words = tokens(sentence);
-                        const score = words.reduce((sum, word) => sum + (freq.get(word) || 0), 0) / Math.max(words.length, 1);
-                        return { sentence, index, score };
-                    });
-                    const chosen = scoredSentences.filter(item => item.index > 0)
-                        .sort((a, b) => b.score - a.score).slice(0, 2)
-                        .sort((a, b) => a.index - b.index).map(item => item.sentence);
-                    const summary = chosen.join(' ').slice(0, 520).trim() || 'Resumo não gerado automaticamente. Revise o conteúdo e escreva uma síntese da ideia central.';
-
-                    return {
-                        title,
-                        scripture,
-                        series,
-                        tags: detectedTags,
-                        summary
-                    };
                 }
 
                 async handleFormSubmit(event) {
@@ -3535,6 +3140,7 @@
                         this.showToast(id ? 'Sermão atualizado!' : 'Sermão salvo na estante!');
                     } catch (error) {
                         console.error('Erro ao salvar sermão:', error);
+                        if (this._handleDriveQuotaError(error, { file: this.pendingUploadFile })) return;
                         if (this.pendingUploadFile && /Drive|Token|token|popup|consent/i.test(error.message || '')) {
                             this.showToast(error.message || 'Não foi possível enviar o arquivo ao Drive. A ficha não foi salva; tente novamente.', 'error');
                             return;
@@ -3581,6 +3187,8 @@
                                 ${needsReader ? `<button type="button" onclick="app.openOriginalDocumentReader('${this.escapeHtml(sermon.id)}')" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-wood-700 hover:bg-wood-800 text-white shadow-sm transition cursor-pointer"><i class="fa-solid fa-book-open"></i><span>Ler original na Estante</span></button>` : `<a href="${this.escapeHtml(sermon.driveUrl)}" target="_blank" rel="noopener noreferrer" onclick="return app.confirmOpenOriginal('${this.escapeHtml(sermon.id)}')" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-wood-700 hover:bg-wood-800 text-white shadow-sm transition"><i class="fa-brands fa-google-drive"></i><span>Abrir original no Drive</span></a>`}
                                 ${hasEditable ? `<a href="${this.escapeHtml(sermon.editableDriveUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-700 hover:bg-indigo-800 text-white shadow-sm transition"><i class="fa-solid fa-file-word"></i><span>Abrir cópia editável</span></a>` : ''}
                                 <a href="${this.escapeHtml(sermon.driveUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-wood-800 underline underline-offset-2">Ver no Google Drive</a>
+                                <button type="button" onclick="app.downloadSermonDocument('${this.escapeHtml(sermon.id)}', 'original')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-parchment-300 text-parchment-900 hover:bg-parchment-100 transition"><i class="fa-solid fa-download text-[10px]"></i> Baixar${hasEditable ? ' original' : ''}</button>
+                                ${hasEditable ? `<button type="button" onclick="app.downloadSermonDocument('${this.escapeHtml(sermon.id)}', 'editable')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-parchment-300 text-parchment-900 hover:bg-parchment-100 transition"><i class="fa-solid fa-download text-[10px]"></i> Baixar cópia editável</button>` : ''}
                                 <button type="button" onclick="app.prepareOriginalUpdate('${this.escapeHtml(sermon.id)}')" class="text-[11px] text-parchment-800 underline underline-offset-2 cursor-pointer">Atualizar documento</button>
                             </div>
                             ${hasEditable ? `<p class="mt-2 text-[11px] ${sermon.editableStale ? 'text-amber-800' : 'text-parchment-800/65'}">${sermon.editableStale ? 'Atenção: a cópia editável pode estar desatualizada em relação ao original.' : 'O DOCX é uma cópia independente. Alterações nele não modificam o original.'}</p>` : ''}
@@ -3674,20 +3282,10 @@
 
                     try {
                         const token = await this.requestDriveAccessToken();
-                        const mimeByExt = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain', md: 'text/markdown', rtf: 'application/rtf', odt: 'application/vnd.oasis.opendocument.text', pages: 'application/vnd.apple.pages' };
-                        const mime = file.type || mimeByExt[ext] || 'application/octet-stream';
-                        const res = await this._fetchWithTimeout(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(sermon.driveFileId)}?uploadType=media`, {
-                            method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': mime }, body: file
-                        });
-                        if (!res.ok) {
-                            const details = await res.text();
-                            throw new Error(`Não foi possível atualizar o arquivo original (${res.status}): ${details.slice(0, 140)}`);
-                        }
-                        const renameRes = await this._fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(sermon.driveFileId)}`, {
-                            method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ name: file.name })
-                        });
-                        if (!renameRes.ok) console.warn('Conteúdo atualizado, mas o nome do arquivo no Drive não foi alterado.');
+                        const mime = guessMime(file);
+                        await updateFileContent(token, sermon.driveFileId, file, mime, { errorContext: 'Não foi possível atualizar o arquivo original' });
+                        const renamed = await renameFile(token, sermon.driveFileId, file.name);
+                        if (!renamed) console.warn('Conteúdo atualizado, mas o nome do arquivo no Drive não foi alterado.');
                         this._storeDocumentRecovery(sermonId, { status: 'original-updated-metadata-pending', fileName: file.name, mime, modifiedAt: new Date().toISOString(), hadEditableCopy: Boolean(sermon.editableFileId) });
                         this.pendingOriginalUpdate = { sermonId, sermon, file, text, mime };
                         document.getElementById('documentUpdateChoiceMessage').textContent = sermon.editableFileId
@@ -3702,6 +3300,7 @@
                         modal.classList.remove('hidden'); modal.classList.add('flex');
                     } catch (error) {
                         console.error('Erro ao atualizar original:', error);
+                        if (this._handleDriveQuotaError(error, { file })) return;
                         this.showToast(error.message || 'Não foi possível atualizar o documento original.', 'error');
                     }
                 }
@@ -3731,10 +3330,7 @@
                             const token = await this.requestDriveAccessToken();
                             const mimeDocx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
                             if (sermon.editableFileId) {
-                                const res = await this._fetchWithTimeout(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(sermon.editableFileId)}?uploadType=media`, {
-                                    method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': mimeDocx }, body: docxFile
-                                });
-                                if (!res.ok) throw new Error(`Não foi possível regenerar a cópia DOCX (${res.status}).`);
+                                await updateFileContent(token, sermon.editableFileId, docxFile, mimeDocx, { errorContext: 'Não foi possível regenerar a cópia DOCX' });
                             } else {
                                 const folderId = sermon.driveFolderId || (await this._getOrCreatePreacherFolder(token));
                                 const created = await this._uploadBlobToDrive(docxFile, folderId, token);
@@ -3938,16 +3534,7 @@
                             for (const file of files) {
                                 this._setBusy(`Movendo para a lixeira do Google Drive...\n${file.name}`);
                                 try {
-                                    const response = await this._fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?fields=id,name,trashed`, {
-                                        method: 'PATCH',
-                                        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ trashed: true })
-                                    });
-                                    if (!response.ok) {
-                                        let detail = '';
-                                        try { const data = await response.json(); detail = data?.error?.message || ''; } catch (_) {}
-                                        throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
-                                    }
+                                    await trashFile(token, file.id);
                                     results.push({ ...file, ok: true });
                                 } catch (error) {
                                     results.push({ ...file, ok: false, error: error.message || 'Falha sem detalhes' });
