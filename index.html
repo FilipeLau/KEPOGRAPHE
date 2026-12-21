@@ -917,6 +917,28 @@ service cloud.firestore {
         </div>
     </div>
 
+    <!-- =====================================================================
+         MODAL: GOOGLE DRIVE SEM ESPAÇO
+    ====================================================================== -->
+    <div id="driveQuotaModal" class="fixed inset-0 z-[95] hidden items-center justify-center p-4 bg-parchment-900/60 backdrop-blur-sm">
+        <div class="w-full max-w-md bg-parchment-50 border border-amber-200 rounded-2xl shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 bg-amber-50 border-b border-amber-200 flex items-start gap-3">
+                <div class="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><i class="fa-brands fa-google-drive"></i></div>
+                <div>
+                    <h3 class="font-serif font-bold text-lg text-parchment-950">Seu Google Drive está sem espaço</h3>
+                    <p class="text-xs text-amber-900 mt-0.5">O documento não pôde ser salvo no Drive.</p>
+                </div>
+            </div>
+            <div class="p-6 flex flex-col gap-3">
+                <p class="text-sm text-parchment-900">O arquivo ainda não está no Drive, e o que dependia desse envio (como salvar a ficha do sermão) não foi concluído. Libere espaço na sua conta e tente de novo. Se o arquivo estava sendo enviado agora, você também pode baixar uma cópia para guardá-lo.</p>
+                <p id="driveQuotaFileName" class="text-xs font-medium text-parchment-800/80 truncate"></p>
+                <button type="button" id="driveQuotaDownloadBtn" onclick="app.downloadQuotaFile()" class="hidden items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-wood-700 text-white hover:bg-wood-800 transition"><i class="fa-solid fa-download"></i> Baixar uma cópia</button>
+                <a id="driveQuotaStorageLink" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-parchment-300 text-parchment-900 hover:bg-parchment-100 transition"><i class="fa-solid fa-up-right-from-square text-xs"></i> Gerenciar armazenamento do Google</a>
+                <button type="button" onclick="app.closeDriveQuotaModal()" class="px-4 py-2 text-sm font-medium text-parchment-800 hover:text-parchment-950">Fechar</button>
+            </div>
+        </div>
+    </div>
+
         <script type="module" src="/src/main.js"></script>
 </body>
 </html>
