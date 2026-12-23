@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.5.1",
+    "cupertino-files": "0.6.0",
     "firebase": "^10.14.1"
   },
   "devDependencies": {

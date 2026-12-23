@@ -4,5 +4,6 @@ import { defineConfig } from 'vite';
 // (usuario.github.io/nome-do-repo/) sem precisar configurar o nome do repositório.
 export default defineConfig({
   base: './',
-  build: { outDir: 'dist', sourcemap: false }
+  // O leitor de Pages (biblioteca cupertino-files) é um bloco grande carregado só quando um .pages é aberto.
+  build: { outDir: 'dist', sourcemap: false, chunkSizeWarningLimit: 1600 }
 });

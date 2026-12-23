@@ -9,6 +9,8 @@ import { fetchWithTimeout } from '../drive/http.js';
 import { getOrCreateAppFolder } from '../drive/folder.js';
 import { createGoogleDoc, uploadFile, updateFileContent, renameFile, trashFile, guessMime } from '../drive/files.js';
 import { openPicker } from '../drive/picker.js';
+import { PAGES_PARSER_VERSION } from '../readers/pages.js';
+import { pagesBytesToMarkdown } from '../readers/pages-file.js';
 import { DRIVE_CONFIG, PRIMARY_LOCAL_KEY, LEGACY_LOCAL_KEY } from '../config.js';
 import { getGeminiApiKey, hasGeminiApiKey, saveGeminiApiKey as saveApiKey, clearGeminiApiKey as clearApiKey } from '../ai/api-key.js';
 import { callGeminiCataloger, GEMINI_MODEL } from '../ai/gemini.js';
@@ -2439,35 +2441,9 @@ import { THEMES, getSavedTheme, nextTheme, setTheme } from '../theme.js';
                     content.appendChild(pre);
                 }
 
-                async _loadCupertinoFiles() {
-                    // Biblioteca ESM executada no navegador; o original nunca é modificado.
-                    if (!window.__estanteCupertinoFilesPromise) {
-                        window.__estanteCupertinoFilesPromise = import('https://cdn.jsdelivr.net/npm/cupertino-files@0.6.0/+esm');
-                    }
-                    const library = await window.__estanteCupertinoFilesPromise;
-                    if (!library?.PagesDocument?.load) throw new Error('A biblioteca de leitura do Apple Pages não disponibilizou o interpretador esperado.');
-                    return library;
-                }
-
                 async _extractPagesMarkdown(file) {
-                    const library = await this._loadCupertinoFiles();
-                    const bytes = new Uint8Array(await file.arrayBuffer());
-                    let document;
-                    try {
-                        document = library.PagesDocument.load(bytes);
-                    } catch (error) {
-                        const message = error?.message || 'Formato Pages não reconhecido.';
-                        throw new Error(/password|encrypted/i.test(message)
-                            ? 'Este arquivo Pages está protegido por senha e não pode ser lido pela Estante.'
-                            : `Não foi possível interpretar este arquivo Pages. Ele pode usar um formato antigo ou conter estruturas ainda não suportadas. Detalhe: ${message}`);
-                    }
-                    const markdown = document.toMarkdown();
-                    if (typeof markdown !== 'string' || !markdown.trim()) {
-                        throw new Error('O arquivo Pages foi aberto, mas não foi encontrado conteúdo textual compatível para leitura.');
-                    }
-                    return markdown;
+                    return pagesBytesToMarkdown(new Uint8Array(await file.arrayBuffer()));
                 }
-
                 async _openPagesCacheDb() {
                     if (!('indexedDB' in window)) throw new Error('Armazenamento local indisponível.');
                     if (!window.__estantePagesCacheDbPromise) {
@@ -2499,7 +2475,7 @@ import { THEMES, getSavedTheme, nextTheme, setTheme } from '../theme.js';
                     return new Promise((resolve, reject) => {
                         const tx = db.transaction('markdown', 'readwrite');
                         tx.objectStore('markdown').put({
-                            fileId, signature, markdown, parserVersion: 1,
+                            fileId, signature, markdown, parserVersion: PAGES_PARSER_VERSION,
                             cachedAt: new Date().toISOString()
                         });
                         tx.oncomplete = () => resolve(true);
@@ -2527,7 +2503,7 @@ import { THEMES, getSavedTheme, nextTheme, setTheme } from '../theme.js';
                     if (signature) {
                         try {
                             const cached = await this._getCachedPagesMarkdown(fileId);
-                            if (cached?.markdown && cached.signature === signature && cached.parserVersion === 1) {
+                            if (cached?.markdown && cached.signature === signature && cached.parserVersion === PAGES_PARSER_VERSION) {
                                 return { markdown: cached.markdown, fromCache: true };
                             }
                         } catch (cacheReadError) {

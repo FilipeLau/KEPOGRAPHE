@@ -27,6 +27,7 @@ npm test         # testes automáticos (tests/)
 - Novo: aviso de Drive sem espaço (com opção de baixar uma cópia) e botões "Baixar" no detalhe do sermão.
 - Decisão de produto: um documento por sermão (sem duplicata por padrão) e aviso de original desatualizado, na fase do editor.
 - **IA concluída:** `src/ai/` tem `gemini.js` (chamada ao Gemini), `prepare.js` (limite de texto), `heuristic.js` (catalogador local, plano B sem chave) e `api-key.js` (chave só no navegador). O fluxo de tela (preencher a ficha, botões, avisos) continua no código antigo.
-- Próximo: leitores (texto, PDF, Pages, DOCX) e depois a biblioteca.
+- **Leitor de Pages concluído:** `src/readers/pages.js` (conversor próprio Pages → Markdown, com testes) e `src/readers/pages-file.js` (carrega a biblioteca `cupertino-files` junto com o app, sob demanda, sem CDN). Cache de Markdown de Pages invalidado pela versão do conversor.
+- Próximo: leitores de DOCX e PDF (prioridade) e TXT/MD/RTF, depois a biblioteca.
 - O modo local será reavaliado junto com o editor (edição offline, escolha de sermões offline e sincronização ao logar).
 - Identificadores técnicos antigos (chaves de localStorage, pasta do Drive, projeto Firebase) foram mantidos de propósito para não perder dados.
